@@ -11,20 +11,20 @@ namespace WordMcpServer.Mcp.Tools
 
         public override string Name => "add_paragraph";
 
-        public override string Description => "在文档末尾追加一个段落（复用末尾空段落），或插入到指定段落之前。可选 style 套用段落样式（如 heading1、normal、quote 或样式名）。返回新段落的索引，可用于后续格式化。";
+        public override string Description => "在文档末尾追加一个段落（复用末尾空段落），或插入到指定段落之前。text 可为空以创建空段落；可选 style 套用段落样式（如 heading1、normal、quote 或样式名）。返回新段落的索引，可用于后续格式化。";
 
         public override JObject InputSchema => Schema(new JObject
         {
-            ["text"] = Str("段落文本；文本内的换行会转为 Word 手动换行符"),
+            ["text"] = Str("段落文本；可为空字符串以创建空段落；文本内的换行会转为 Word 手动换行符"),
             ["position"] = Int("插入位置（1 基段落索引，插入到该段落之前）；缺省追加到文档末尾", 1),
             ["style"] = Str("段落样式（可选）：heading1-heading9 / normal / title / subtitle / quote / list-paragraph / caption 或样式名"),
-        }, "text");
+        });
 
         public override JObject Execute(JObject arguments)
         {
             var request = new AddParagraphRequest
             {
-                Text = ToolArgumentValidator.RequireString(arguments, "text"),
+                Text = ToolArgumentValidator.OptionalString(arguments, "text") ?? string.Empty,
                 Position = ToolArgumentValidator.OptionalInt(arguments, "position", 1),
                 Style = ToolArgumentValidator.OptionalString(arguments, "style"),
             };
@@ -317,18 +317,22 @@ namespace WordMcpServer.Mcp.Tools
 
         public override string Name => "get_paragraph";
 
-        public override string Description => "读取指定段落的完整信息：文本、样式、对齐、大纲级别、缩进、段前段后、行距、字体/字号/粗斜体/颜色/突出显示、列表类型与级别、是否在表格内。";
+        public override string Description => "读取指定段落的完整信息：文本、样式、对齐、大纲级别、缩进、段前段后、行距、字体/字号/粗斜体/颜色/突出显示、列表类型与级别、是否在表格内、公式对齐、书签。可选 include_runs 返回 run 级格式摘要，避免混合格式读数失真。";
 
         public override JObject InputSchema => Schema(new JObject
         {
-            ["paragraph_index"] = Int("段落索引（1 基）", 1),
-        }, "paragraph_index");
+            ["paragraph_index"] = Int("段落索引（1 基，可选）", 1),
+            ["bookmark"] = Str("按书签定位段落（稳定锚点，可选）"),
+            ["include_runs"] = Bool("是否解析 WordOpenXML 并返回 run 级格式摘要（默认 false）"),
+        });
 
         public override JObject Execute(JObject arguments)
         {
-            var index = ToolArgumentValidator.RequireInt(arguments, "paragraph_index", 1);
-            Logger.Debug($"执行 get_paragraph，paragraphIndex={index}");
-            return JObject.FromObject(Service.GetParagraph(index));
+            var index = ToolArgumentValidator.OptionalInt(arguments, "paragraph_index", 1);
+            var bookmark = ToolArgumentValidator.OptionalString(arguments, "bookmark");
+            var includeRuns = ToolArgumentValidator.OptionalBool(arguments, "include_runs") ?? false;
+            Logger.Debug($"执行 get_paragraph，paragraphIndex={index}，bookmark={bookmark}，includeRuns={includeRuns}");
+            return JObject.FromObject(Service.GetParagraphEx(index, bookmark, includeRuns));
         }
     }
 

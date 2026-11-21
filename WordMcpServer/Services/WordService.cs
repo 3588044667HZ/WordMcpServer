@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.Office.Interop.Word;
 using WordMcpServer.Logging;
 using WordMcpServer.Mcp;
@@ -28,7 +30,7 @@ namespace WordMcpServer.Services
     /// - Font.Bold 等是 Int32（-1/0），不是 bool。
     /// - 行高/表头等属性（KeepWithNext、HeadingFormat、AllowBreakAcrossPages）是 Int32。
     /// </summary>
-    public sealed class WordService : IWordService
+    public sealed partial class WordService : IWordService
     {
         /// <summary>水印 WordArt 形状的名称（用于查找并删除水印）。</summary>
         private const string WatermarkShapeName = "MCPWatermark";
@@ -76,7 +78,9 @@ namespace WordMcpServer.Services
                         {
                             Index = i,
                             Name = SafeRead(() => doc.Name),
-                            Path = SafeRead(() => doc.Path),
+                            Path = SafeRead(() => doc.FullName),
+                            Directory = SafeRead(() => doc.Path),
+                            FullName = SafeRead(() => doc.FullName),
                             Saved = SafeRead(() => doc.Saved),
                             ReadOnly = SafeRead(() => doc.ReadOnly),
                             Active = string.Equals(SafeRead(() => doc.Name), activeName, StringComparison.Ordinal),
@@ -378,11 +382,56 @@ namespace WordMcpServer.Services
                             Level = level,
                             Text = TrimParagraphText(SafeRead(() => p.Range.Text)),
                             Style = SafeRead(() => ((Style)p.Range.get_Style())?.NameLocal),
+                            Source = "outline",
                         });
                     }
                     finally
                     {
                         TryRelease(p);
+                    }
+                }
+
+                // 降级：很多中文文档使用“正文”样式 + 手工编号，没有大纲级别。
+                if (outline.Items.Count == 0)
+                {
+                    for (var i = 1; i <= scanLimit; i++)
+                    {
+                        if (outline.Items.Count >= maxItems)
+                        {
+                            outline.Truncated = true;
+                            break;
+                        }
+
+                        Paragraph p = null;
+                        try
+                        {
+                            p = doc.Paragraphs[i];
+                            int manualLevel;
+                            if (!TryDetectManualHeading(p, out manualLevel))
+                            {
+                                continue;
+                            }
+
+                            outline.Items.Add(new OutlineItem
+                            {
+                                ParagraphIndex = i,
+                                Level = manualLevel,
+                                Text = TrimParagraphText(SafeRead(() => p.Range.Text)),
+                                Style = SafeRead(() => ((Style)p.Range.get_Style())?.NameLocal),
+                                Source = "manual",
+                            });
+                        }
+                        finally
+                        {
+                            TryRelease(p);
+                        }
+                    }
+
+                    outline.FallbackUsed = outline.Items.Count > 0;
+                    if (!outline.FallbackUsed)
+                    {
+                        outline.Hint =
+                            "未检测到标题样式/大纲级别，也未识别出手工编号标题；可尝试按文本或样式查找章节。";
                     }
                 }
 
@@ -1613,6 +1662,17 @@ namespace WordMcpServer.Services
                 var doc = GetActiveDocumentOrThrow();
                 var p = GetParagraphOrThrow(doc, paragraphIndex);
                 return DescribeParagraphDetail(doc, p, paragraphIndex);
+            });
+        }
+
+        public ParagraphDetail GetParagraphEx(int? paragraphIndex, string bookmark, bool includeRuns)
+        {
+            return Run("读取段落详情", () =>
+            {
+                var doc = GetActiveDocumentOrThrow();
+                var index = ResolveParagraphIndex(doc, paragraphIndex, bookmark);
+                var p = GetParagraphOrThrow(doc, index);
+                return DescribeParagraphDetail(doc, p, index, includeRuns);
             });
         }
 
@@ -4002,6 +4062,44 @@ namespace WordMcpServer.Services
             return doc.Paragraphs[paragraphIndex];
         }
 
+        private static int ResolveParagraphIndex(Document doc, int? paragraphIndex, string bookmark)
+        {
+            if (!string.IsNullOrWhiteSpace(bookmark))
+            {
+                var name = bookmark.Trim();
+                if (!doc.Bookmarks.Exists(name))
+                {
+                    throw new McpToolException(McpErrorCodes.BookmarkNotFound, $"书签不存在：{name}");
+                }
+
+                Bookmark target = null;
+                try
+                {
+                    target = doc.Bookmarks[name];
+                    var index = GetParagraphIndexAt(doc, target.Range.Start);
+                    if (index < 1)
+                    {
+                        throw new McpToolException(McpErrorCodes.ParagraphOutOfRange,
+                            $"书签 {name} 不在有效段落内");
+                    }
+
+                    return index;
+                }
+                finally
+                {
+                    TryRelease(target);
+                }
+            }
+
+            if (paragraphIndex.HasValue)
+            {
+                return paragraphIndex.Value;
+            }
+
+            throw new McpToolException(McpErrorCodes.InvalidParams,
+                "必须提供 paragraph_index 或 bookmark 之一");
+        }
+
         /// <summary>
         /// 将源范围（可含多段）追加到文档末尾，保留段落与字符格式。
         /// 注意：不能先新增空段再赋值完整 FormattedText（会多出空段落），
@@ -4482,6 +4580,68 @@ namespace WordMcpServer.Services
             }
         }
 
+        private static bool TryDetectManualHeading(Paragraph paragraph, out int level)
+        {
+            level = 0;
+            var text = TrimParagraphText(SafeRead(() => paragraph.Range.Text))?.Trim();
+            if (string.IsNullOrEmpty(text) || text.Length > 120)
+            {
+                return false;
+            }
+
+            if (text.IndexOf('。') >= 0 ||
+                text.EndsWith("，", StringComparison.Ordinal) ||
+                text.EndsWith("；", StringComparison.Ordinal) ||
+                text.EndsWith(";", StringComparison.Ordinal) ||
+                text.EndsWith(",", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var match = Regex.Match(text, @"^第[0-9一二三四五六七八九十百千万]+[章节篇部分]\s*");
+            if (match.Success && match.Length < text.Length)
+            {
+                level = 1;
+                return true;
+            }
+
+            match = Regex.Match(text, @"^([0-9]+(?:\.[0-9]+){0,3})[\s、.．]+");
+            if (match.Success && match.Length < text.Length)
+            {
+                var numbering = match.Groups[1].Value;
+                var detected = 1;
+                foreach (var ch in numbering)
+                {
+                    if (ch == '.')
+                    {
+                        detected++;
+                    }
+                }
+
+                if (detected >= 1 && detected <= 9)
+                {
+                    level = detected;
+                    return true;
+                }
+            }
+
+            match = Regex.Match(text, @"^[一二三四五六七八九十百]+[、.．]\s*");
+            if (match.Success && match.Length < text.Length)
+            {
+                level = 1;
+                return true;
+            }
+
+            match = Regex.Match(text, @"^[（(][一二三四五六七八九十0-9]+[）)]\s*");
+            if (match.Success && match.Length < text.Length)
+            {
+                level = 2;
+                return true;
+            }
+
+            return false;
+        }
+
         private static int GetOutlineLevel(Paragraph paragraph)
         {
             try
@@ -4512,7 +4672,8 @@ namespace WordMcpServer.Services
             return new DocumentInfo
             {
                 Name = SafeRead(() => doc.Name),
-                Path = SafeRead(() => doc.Path),
+                Path = SafeRead(() => doc.FullName),
+                Directory = SafeRead(() => doc.Path),
                 FullName = SafeRead(() => doc.FullName),
                 Saved = SafeRead(() => doc.Saved),
                 ReadOnly = SafeRead(() => doc.ReadOnly),
@@ -5196,7 +5357,7 @@ namespace WordMcpServer.Services
             return null;
         }
 
-        private static ParagraphDetail DescribeParagraphDetail(Document doc, Paragraph p, int index)
+        private static ParagraphDetail DescribeParagraphDetail(Document doc, Paragraph p, int index, bool includeRuns = false)
         {
             var detail = new ParagraphDetail
             {
@@ -5222,16 +5383,171 @@ namespace WordMcpServer.Services
             detail.PageBreakBefore = SafeRead(() => (bool?)(p.PageBreakBefore == -1));
 
             var font = p.Range.Font;
-            detail.FontName = SafeRead(() => font.Name);
-            detail.FontSize = SafeRead(() => (double)font.Size);
+            var fontName = SafeRead(() => font.Name);
+            var fontSize = SafeRead(() => (int)font.Size);
+            detail.FontName = string.IsNullOrWhiteSpace(fontName) ? null : fontName;
+            detail.FontSize = fontSize == WdUndefinedValue ? null : (double?)fontSize;
             detail.Bold = SafeRead(() => ToNullableBool(font.Bold));
             detail.Italic = SafeRead(() => ToNullableBool(font.Italic));
-            detail.Underline = SafeRead(() => font.Underline != WdUnderline.wdUnderlineNone);
+            var underline = SafeRead(() => (int)font.Underline);
+            detail.Underline = underline == WdUndefinedValue
+                ? (bool?)null
+                : underline != (int)WdUnderline.wdUnderlineNone;
             detail.FontColor = SafeRead(() => WdColorToHex(font.Color));
             detail.Highlight = SafeRead(() => DescribeHighlight(p.Range.HighlightColorIndex));
             detail.ListType = SafeRead(() => DescribeListType(p.Range.ListFormat.ListType));
             detail.ListLevel = SafeRead(() => p.Range.ListFormat.ListLevelNumber);
+            detail.FontMixed = string.IsNullOrWhiteSpace(fontName)
+                || fontSize == WdUndefinedValue
+                || !detail.Bold.HasValue
+                || !detail.Italic.HasValue
+                || !detail.Underline.HasValue;
+
+            detail.HasEquation = SafeRead(() => p.Range.OMaths.Count > 0);
+            if (detail.HasEquation)
+            {
+                OMath math = null;
+                try
+                {
+                    math = p.Range.OMaths[1];
+                    detail.MathJustification = SafeRead(() => DescribeMathJustification(math.Justification));
+                }
+                finally
+                {
+                    TryRelease(math);
+                }
+            }
+
+            for (var i = 1; i <= SafeRead(() => p.Range.Bookmarks.Count); i++)
+            {
+                Bookmark bookmark = null;
+                try
+                {
+                    bookmark = p.Range.Bookmarks[i];
+                    var name = SafeRead(() => bookmark.Name);
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        detail.Bookmarks.Add(name);
+                    }
+                }
+                finally
+                {
+                    TryRelease(bookmark);
+                }
+            }
+
+            if (includeRuns)
+            {
+                detail.Runs = ExtractParagraphRuns(p);
+            }
+
             return detail;
+        }
+
+        private static string DescribeMathJustification(WdOMathJc justification)
+        {
+            switch (justification)
+            {
+                case WdOMathJc.wdOMathJcCenterGroup: return "center-group";
+                case WdOMathJc.wdOMathJcCenter: return "center";
+                case WdOMathJc.wdOMathJcLeft: return "left";
+                case WdOMathJc.wdOMathJcRight: return "right";
+                case WdOMathJc.wdOMathJcInline: return "inline";
+                default: return justification.ToString();
+            }
+        }
+
+        private static List<ParagraphRun> ExtractParagraphRuns(Paragraph paragraph)
+        {
+            var result = new List<ParagraphRun>();
+            try
+            {
+                var openXml = paragraph.Range.WordOpenXML;
+                if (string.IsNullOrWhiteSpace(openXml))
+                {
+                    return result;
+                }
+
+                XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                var document = XDocument.Parse(openXml);
+                foreach (var run in document.Descendants(w + "r"))
+                {
+                    var text = new System.Text.StringBuilder();
+                    foreach (var node in run.Descendants(w + "t"))
+                    {
+                        text.Append(node.Value);
+                    }
+
+                    if (text.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var properties = run.Element(w + "rPr");
+                    var fonts = properties == null ? null : properties.Element(w + "rFonts");
+                    var size = properties == null ? null : properties.Element(w + "sz");
+                    var bold = properties == null ? null : properties.Element(w + "b");
+                    var italic = properties == null ? null : properties.Element(w + "i");
+                    var underline = properties == null ? null : properties.Element(w + "u");
+                    var color = properties == null ? null : properties.Element(w + "color");
+
+                    var item = new ParagraphRun
+                    {
+                        Text = text.ToString(),
+                        FontName = fonts == null
+                            ? null
+                            : (fonts.Attribute(w + "eastAsia") ?? fonts.Attribute(w + "ascii") ??
+                               fonts.Attribute(w + "hAnsi"))?.Value,
+                    };
+
+                    if (size != null)
+                    {
+                        int halfPoints;
+                        if (int.TryParse(size.Attribute(w + "val")?.Value, out halfPoints))
+                        {
+                            item.FontSize = halfPoints / 2.0;
+                        }
+                    }
+
+                    item.Bold = ReadOnOff(bold);
+                    item.Italic = ReadOnOff(italic);
+                    if (underline != null)
+                    {
+                        var value = underline.Attribute(w + "val")?.Value;
+                        item.Underline = !string.Equals(value, "none", StringComparison.OrdinalIgnoreCase);
+                    }
+
+                    var colorValue = color?.Attribute(w + "val")?.Value;
+                    item.Color = string.Equals(colorValue, "auto", StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : colorValue;
+                    result.Add(item);
+                }
+            }
+            catch
+            {
+                // WordOpenXML 不可用时返回空 runs，不影响段落基础信息
+            }
+
+            return result;
+        }
+
+        private static bool? ReadOnOff(XElement element)
+        {
+            if (element == null)
+            {
+                return null;
+            }
+
+            var value = element.Attribute(XNamespace.Get(
+                "http://schemas.openxmlformats.org/wordprocessingml/2006/main") + "val")?.Value;
+            if (string.IsNullOrEmpty(value))
+            {
+                return true;
+            }
+
+            return !string.Equals(value, "0", StringComparison.Ordinal) &&
+                   !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string DescribeOutlineLevel(WdOutlineLevel level)
@@ -5395,17 +5711,17 @@ namespace WordMcpServer.Services
                 font.Size = (float)run.FontSize.Value;
             }
 
-            if (run.Bold.HasValue) font.Bold = run.Bold.Value ? -1 : 0;
-            if (run.Italic.HasValue) font.Italic = run.Italic.Value ? -1 : 0;
-            if (run.Underline.HasValue)
-            {
-                font.Underline = run.Underline.Value ? WdUnderline.wdUnderlineSingle : WdUnderline.wdUnderlineNone;
-            }
+            // 每个 run 独立：未指定的粗/斜/下划线/上下标恢复默认，避免继承上一个 run
+            font.Bold = run.Bold == true ? -1 : 0;
+            font.Italic = run.Italic == true ? -1 : 0;
+            font.Underline = run.Underline == true
+                ? WdUnderline.wdUnderlineSingle
+                : WdUnderline.wdUnderlineNone;
+            font.Superscript = run.Superscript == true ? -1 : 0;
+            font.Subscript = run.Subscript == true ? -1 : 0;
 
             if (run.ColorArgb.HasValue) font.Color = ArgbToWdColor(run.ColorArgb.Value);
             if (!string.IsNullOrEmpty(run.Highlight)) range.HighlightColorIndex = ParseHighlight(run.Highlight);
-            if (run.Superscript.HasValue) font.Superscript = run.Superscript.Value ? -1 : 0;
-            if (run.Subscript.HasValue) font.Subscript = run.Subscript.Value ? -1 : 0;
         }
 
         private static WdStyleType ParseStyleType(string type)

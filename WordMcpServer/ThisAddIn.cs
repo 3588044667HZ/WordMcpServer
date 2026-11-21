@@ -42,13 +42,16 @@ namespace WordMcpServer
 
                 // 4. 组装服务：Word 服务 → 工具注册表 → MCP 协议处理器 → HTTP 宿主
                 var wordService = new WordService(this.Application, _marshaller, _logger);
-                var toolRegistry = new ToolRegistry(wordService, _logger);
+                var toolRegistry = new ToolRegistry(wordService, _logger, settings.EnabledToolGroups);
                 var handler = new McpProtocolProcessor(toolRegistry, _logger);
                 _httpHost = new McpHttpHost(settings, _logger, handler, toolRegistry);
 
                 // 5. 启动本地 HTTP 服务器（Kestrel 在线程池运行，不阻塞 UI）
                 _httpHost.Start();
 
+                _logger.Info(
+                    $"工具已注册 {toolRegistry.Count} 个，tools/list 暴露 {toolRegistry.VisibleCount} 个" +
+                    $"（分组：{string.Join(",", toolRegistry.EnabledGroups)}）");
                 _logger.Info($"WordMcpServer 已就绪：http://{settings.GetHostForListening()}:{settings.Port}/mcp");
             }
             catch (Exception ex)

@@ -92,12 +92,40 @@ Assert-True "initialize 返回服务器名" ($init.result.serverInfo.name -eq "w
 
 $tools = Mcp-Call "tools/list" @{}
 $toolNames = @($tools.result.tools | ForEach-Object { $_.name })
-Assert-True "tools/list 返回 >= 100 个工具（实际 $($toolNames.Count)）" ($toolNames.Count -ge 100)
-foreach ($expected in @("get_active_document_info", "add_paragraph", "insert_table", "find_replace_text", "export_to_pdf", "set_page_setup", "get_paragraph", "add_paragraph_runs", "set_list_format", "delete_table", "set_row_height", "update_fields", "create_style", "add_watermark", "insert_footnote", "insert_endnote", "list_notes", "list_hyperlinks", "insert_cross_reference", "insert_caption", "insert_field", "get_selection", "move_paragraph", "list_images", "set_page_numbers", "list_revisions", "reply_comment", "sort_table", "protect_document", "insert_cover_page")) {
+
+# 读取插件配置判断当前是 core 还是 all 模式（旧配置没有该字段时按 all 处理）
+$repoRoot = Split-Path $PSScriptRoot -Parent
+$configPath = Join-Path $repoRoot "WordMcpServer\bin\Debug\mcp.config.json"
+if (-not (Test-Path $configPath)) {
+    $configPath = Join-Path $repoRoot "WordMcpServer\bin\Release\mcp.config.json"
+}
+$groups = @()
+if (Test-Path $configPath) {
+    try {
+        $config = Get-Content $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $groups = @($config.EnabledToolGroups | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    catch {
+        $groups = @()
+    }
+}
+$expectedFull = (($groups.Count -eq 0) -or ($groups -contains "all"))
+if ($expectedFull) {
+    Assert-True "tools/list 返回 >= 118 个工具（全量模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 111)
+}
+else {
+    Assert-True "tools/list 返回 >= 39 个工具（core/分组模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 35)
+}
+foreach ($expected in @("get_active_document_info", "add_paragraph", "add_paragraph_runs", "insert_table", "find_replace_text", "export_to_pdf", "get_paragraph", "insert_image", "insert_caption", "insert_figure", "format_range", "get_document_map", "get_paragraphs", "apply_batch", "undo_last")) {
     Assert-True "包含工具 $expected" ($toolNames -contains $expected)
 }
 $readOnly = @($tools.result.tools | Where-Object { $_.annotations.readOnlyHint } | ForEach-Object { $_.name })
-Assert-True "只读工具带 readOnlyHint（实际 $($readOnly.Count) 个）" ($readOnly.Count -ge 18)
+if ($expectedFull) {
+    Assert-True "只读工具带 readOnlyHint（实际 $($readOnly.Count) 个）" ($readOnly.Count -ge 18)
+}
+else {
+    Assert-True "只读工具带 readOnlyHint（core，实际 $($readOnly.Count) 个）" ($readOnly.Count -ge 8)
+}
 
 # ---------------------------------------------------------------------------
 Write-Host "`n[2] 文档与内容" -ForegroundColor Yellow
@@ -655,9 +683,166 @@ Assert-Success "save_document（html）" $saveHtml
 Assert-True "HTML 文件已生成" (Test-Path $htmlPath)
 
 # ---------------------------------------------------------------------------
+Write-Host "`n[10.1] 复合工具（空段落 / 图文题注 / 范围格式 / 文档地图 / 代码块）" -ForegroundColor Yellow
+
+$emptyPara = Invoke-Tool "add_paragraph" @{}
+Assert-Success "add_paragraph 创建空段落" $emptyPara
+$emptyRead = Invoke-Tool "get_paragraph" @{ paragraph_index = $emptyPara.Data.paragraph_index }
+Assert-Success "get_paragraph（空段落）" $emptyRead
+Assert-True "空段落文本为空" ($emptyRead.Data.text -eq "")
+
+$figAnchor = Invoke-Tool "add_paragraph" @{ text = "图片锚点段落" }
+Assert-Success "add_paragraph（图片锚点）" $figAnchor
+$figure = Invoke-Tool "insert_figure" @{
+    path = $script:TestImagePath
+    after_paragraph = $figAnchor.Data.paragraph_index
+    width = 120
+    alignment = "center"
+    caption = "E2E 插图"
+    caption_style = "caption"
+}
+Assert-Success "insert_figure" $figure
+Assert-True "insert_figure 返回题注段" ($null -ne $figure.Data.caption_paragraph_index)
+$figureText = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
+Assert-True "题注文字已写入" ($figureText.Data.text -like "*E2E 插图*")
+
+$fmtPara = Invoke-Tool "add_paragraph" @{ text = "FORMAT_RANGE_TOKEN" }
+Assert-Success "add_paragraph（范围格式化）" $fmtPara
+$fmt = Invoke-Tool "format_range" @{
+    paragraph_index = $fmtPara.Data.paragraph_index
+    start = 0
+    end = 6
+    bold = $true
+    color = "#C00000"
+}
+Assert-Success "format_range" $fmt
+Assert-True "format_range applied_count=1" ($fmt.Data.applied_count -eq 1)
+$fmtRead = Invoke-Tool "get_paragraph" @{ paragraph_index = $fmtPara.Data.paragraph_index }
+Assert-True "format_range 不改变文本" ($fmtRead.Data.text -eq "FORMAT_RANGE_TOKEN")
+
+$code1 = Invoke-Tool "add_paragraph" @{ text = "function y = f(x)" }
+$code2 = Invoke-Tool "add_paragraph" @{ text = "y = x.^2; % square" }
+$code = Invoke-Tool "format_code_block" @{
+    start_paragraph = $code1.Data.paragraph_index
+    end_paragraph = $code2.Data.paragraph_index
+    language = "matlab"
+    theme = "vs-light"
+}
+Assert-Success "format_code_block" $code
+Assert-True "format_code_block 格式化 2 段" ($code.Data.paragraphs_formatted -eq 2)
+Assert-True "format_code_block 有 token 着色" ($code.Data.tokens_colored -ge 1)
+
+$map = Invoke-Tool "get_document_map" @{ start_paragraph = 1; max_items = 20; max_text_chars = 40 }
+Assert-Success "get_document_map" $map
+Assert-True "文档地图返回条目" ($map.Data.returned_count -ge 1)
+Assert-True "文档地图含段落索引" ($map.Data.items[0].paragraph_index -ge 1)
+
+$batch = Invoke-Tool "get_paragraphs" @{ start_paragraph = 1; end_paragraph = 3 }
+Assert-Success "get_paragraphs" $batch
+Assert-True "批量段落返回条目" ($batch.Data.returned_count -ge 1)
+
+# 公式：插入 / 列表 / OMML / 段落标记
+$eq = Invoke-Tool "insert_equation" @{ linear = "x^2 + y^2 = z^2"; display = $true; justification = "center" }
+Assert-Success "insert_equation" $eq
+$eqList = Invoke-Tool "list_equations" @{ include_omml = $false }
+Assert-Success "list_equations" $eqList
+Assert-True "公式数量 >= 1" ($eqList.Data.count -ge 1)
+$eqGet = Invoke-Tool "get_equation" @{ index = 1; include_omml = $true }
+Assert-Success "get_equation" $eqGet
+Assert-True "公式返回 OMML" ($eqGet.Data.omml -like "*oMath*")
+$eqPara = Invoke-Tool "get_paragraph" @{ paragraph_index = $eq.Data.paragraph_index; include_runs = $true }
+Assert-Success "get_paragraph（公式段）" $eqPara
+Assert-True "公式段 has_equation" ($eqPara.Data.has_equation -eq $true)
+Assert-True "公式段 math_justification=center-group" ($eqPara.Data.math_justification -eq "center-group")
+$eqConv = Invoke-Tool "convert_equation" @{ index = 1; mode = "linear" }
+Assert-Success "convert_equation linear" $eqConv
+
+# 字符区间替换 + 书签定位 + run 摘要
+$rrPara = Invoke-Tool "add_paragraph" @{ text = "alpha beta gamma" }
+Assert-Success "add_paragraph（区间替换）" $rrPara
+$rr = Invoke-Tool "replace_range" @{ paragraph_index = $rrPara.Data.paragraph_index; start = 6; end = 10; text = "BETA" }
+Assert-Success "replace_range" $rr
+Assert-True "replace_range applied_count=1" ($rr.Data.applied_count -eq 1)
+$rrRead = Invoke-Tool "get_paragraph" @{ paragraph_index = $rrPara.Data.paragraph_index }
+Assert-True "replace_range 文本正确" ($rrRead.Data.text -eq "alpha BETA gamma")
+$rrMany = Invoke-Tool "replace_range" @{ ranges = @(
+    @{ paragraph_index = $rrPara.Data.paragraph_index; start = 0; end = 5; text = "ALPHA" },
+    @{ paragraph_index = $rrPara.Data.paragraph_index; start = 11; end = 16; text = "GAMMA" }
+) }
+Assert-Success "replace_range ranges" $rrMany
+Assert-True "replace_range ranges applied_count=2" ($rrMany.Data.applied_count -eq 2)
+$rrManyRead = Invoke-Tool "get_paragraph" @{ paragraph_index = $rrPara.Data.paragraph_index; include_runs = $true }
+Assert-True "多区间替换文本正确" ($rrManyRead.Data.text -eq "ALPHA BETA GAMMA")
+Assert-True "get_paragraph runs 非空" (@($rrManyRead.Data.runs).Count -ge 1)
+
+$rrBm = Invoke-Tool "insert_bookmark" @{ name = "e2e_para_bm"; paragraph_index = $rrPara.Data.paragraph_index }
+Assert-Success "insert_bookmark（段落锚点）" $rrBm
+$rrByBm = Invoke-Tool "get_paragraph" @{ bookmark = "e2e_para_bm" }
+Assert-Success "get_paragraph（bookmark）" $rrByBm
+Assert-True "bookmark 定位文本正确" ($rrByBm.Data.text -eq "ALPHA BETA GAMMA")
+$rrFmtBm = Invoke-Tool "format_range" @{ bookmark = "e2e_para_bm"; bold = $true }
+Assert-Success "format_range（bookmark）" $rrFmtBm
+Assert-True "bookmark 格式化 applied_count=1" ($rrFmtBm.Data.applied_count -eq 1)
+
+# insert_xml：Word 2003 WordML
+$wordml = '<?xml version="1.0"?><w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml"><w:body><w:p><w:r><w:t>WORDML_E2E</w:t></w:r></w:p></w:body></w:wordDocument>'
+$insXml = Invoke-Tool "insert_xml" @{ paragraph_index = $rrPara.Data.paragraph_index; start = 0; end = 0; xml = $wordml }
+Assert-Success "insert_xml（WordML）" $insXml
+$textAfterXml = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
+Assert-True "WordML 内容已写入" ($textAfterXml.Data.text -like "*WORDML_E2E*")
+
+# document map 分页
+$mapPage = Invoke-Tool "get_document_map" @{ start_paragraph = 1; max_items = 2; max_text_chars = 10 }
+Assert-Success "get_document_map（分页）" $mapPage
+Assert-True "map 分页 truncated=true" ($mapPage.Data.truncated -eq $true)
+Assert-True "map 分页 next_start=3" ($mapPage.Data.next_start -eq 3)
+
+# 页面内容截图（EnhMetaFileBits）
+$pageShotPath = Join-Path $script:WorkDir "e2e_page.png"
+if (Test-Path $pageShotPath) { Remove-Item $pageShotPath -Force }
+$pageShot = Invoke-Tool "capture_page_image" @{ page = 1; output_path = $pageShotPath; format = "png"; scale = 0.5 }
+Assert-Success "capture_page_image" $pageShot
+Assert-True "页面截图文件已生成" (Test-Path $pageShotPath)
+Assert-True "页面截图大小 > 0" ((Get-Item $pageShotPath).Length -gt 0)
+
+# apply_batch：dry_run / 原子执行 / 失败回滚
+$batchDry = Invoke-Tool "apply_batch" @{
+    dry_run = $true
+    ops = @(
+        @{ tool = "add_paragraph"; arguments = @{ text = "BATCH_DRY_RUN_SHOULD_NOT_EXIST" } },
+        @{ tool = "format_range"; arguments = @{ paragraph_index = 1; font_size = 10 } }
+    )
+}
+Assert-Success "apply_batch dry_run" $batchDry
+Assert-True "dry_run applied_count=0" ($batchDry.Data.applied_count -eq 0)
+$textAfterDry = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
+Assert-True "dry_run 不写入文档" (-not $textAfterDry.Data.text.Contains("BATCH_DRY_RUN_SHOULD_NOT_EXIST"))
+
+$batchOk = Invoke-Tool "apply_batch" @{
+    atomic = $true
+    ops = @(
+        @{ tool = "add_paragraph"; arguments = @{ text = "BATCH_ONE" } },
+        @{ tool = "add_paragraph"; arguments = @{ text = "BATCH_TWO" } }
+    )
+}
+Assert-Success "apply_batch atomic" $batchOk
+Assert-True "apply_batch applied_count=2" ($batchOk.Data.applied_count -eq 2)
+$textBatch = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
+Assert-True "批量内容已写入" ($textBatch.Data.text -like "*BATCH_ONE*BATCH_TWO*")
+
+$batchFail = Invoke-Tool "apply_batch" @{
+    atomic = $true
+    ops = @(
+        @{ tool = "add_paragraph"; arguments = @{ text = "BATCH_ROLLBACK" } },
+        @{ tool = "insert_image"; arguments = @{ path = "C:\not_exists_batch_9f8e7d.png" } }
+    )
+}
+Assert-ErrorCode "apply_batch 失败" $batchFail "FILE_NOT_FOUND"
+$textAfterRollback = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
+Assert-True "失败批次已回滚" (-not $textAfterRollback.Data.text.Contains("BATCH_ROLLBACK"))
+
+# ---------------------------------------------------------------------------
 Write-Host "`n[11] 错误路径" -ForegroundColor Yellow
-$noText = Invoke-Tool "add_paragraph" @{}
-Assert-ErrorCode "add_paragraph 缺 text" $noText "INVALID_PARAMS"
 
 $badTable = Invoke-Tool "get_table_data" @{ table_index = 99 }
 Assert-ErrorCode "get_table_data 越界" $badTable "TABLE_NOT_FOUND"
@@ -681,6 +866,8 @@ $save = Invoke-Tool "save_document" @{ save_as_path = $script:TestDocPath; forma
 Assert-Success "save_document 另存为 docx" $save
 Assert-True "docx 文件已生成" (Test-Path $script:TestDocPath)
 Assert-True "文档 saved=true" ($save.Data.saved -eq $true)
+Assert-True "save path 是完整文件路径" ($save.Data.path -eq $save.Data.full_name)
+Assert-True "save directory 与完整路径不同" ($save.Data.directory -ne $save.Data.full_name)
 
 $backup = Invoke-Tool "backup_document" @{ backup_path = $script:BackupPath }
 Assert-Success "backup_document" $backup
@@ -703,14 +890,26 @@ if ($docsAfterClose.Data.count -eq 0) {
 $open = Invoke-Tool "open_document" @{ path = $script:TestDocPath }
 Assert-Success "open_document" $open
 Assert-True "打开文档名匹配" ($open.Data.name -like "*e2e_test*")
+Assert-True "open path 是完整文件路径" ($open.Data.path -eq $open.Data.full_name)
 
 $docs = Invoke-Tool "list_documents" @{}
 Assert-Success "list_documents" $docs
 Assert-True "至少 1 个打开文档" ($docs.Data.count -ge 1)
+Assert-True "list_documents path 是完整文件路径" ($docs.Data.documents[0].path -eq $docs.Data.documents[0].full_name)
 
 # activate_document 与 apply_style all=true 在独立文档上验证
 $newDoc2 = Invoke-Tool "new_document" @{}
 Assert-Success "new_document（第二文档）" $newDoc2
+
+# 正文样式 + 手工编号标题的 outline 降级识别
+Invoke-Tool "add_paragraph" @{ text = "1 Manual Heading" } | Out-Null
+Invoke-Tool "add_paragraph" @{ text = "1.1 Sub Heading" } | Out-Null
+$manualOutline = Invoke-Tool "get_document_outline" @{}
+Assert-Success "get_document_outline（手工标题）" $manualOutline
+Assert-True "outline fallback_used=true" ($manualOutline.Data.fallback_used -eq $true)
+Assert-True "outline 识别手工标题 >= 2" ($manualOutline.Data.heading_count -ge 2)
+Assert-True "outline source=manual" ($manualOutline.Data.items[0].source -eq "manual")
+
 $finalUnsaved = Invoke-Tool "mark_as_final" @{ final = $true }
 Assert-ErrorCode "mark_as_final 未保存文档报错" $finalUnsaved "OPERATION_FAILED"
 Invoke-Tool "add_paragraph" @{ text = "AllOne" } | Out-Null

@@ -222,6 +222,10 @@
     <Compile Include="Mcp\Tools\ToolBase.cs" />
     <Compile Include="Mcp\Tools\ToolArgumentValidator.cs" />
     <Compile Include="Mcp\Tools\ToolRegistry.cs" />
+    <Compile Include="Mcp\Tools\CompoundTools.cs" />
+    <Compile Include="Mcp\Tools\EquationTools.cs" />
+    <Compile Include="Mcp\Tools\RangeTools.cs" />
+    <Compile Include="Mcp\Tools\ScreenshotTools.cs" />
     <Compile Include="Mcp\Tools\DocumentTools.cs" />
     <Compile Include="Mcp\Tools\ParagraphTools.cs" />
     <Compile Include="Mcp\Tools\TableTools.cs" />
@@ -234,6 +238,10 @@
     <Compile Include="Mcp\Tools\SelectionTools.cs" />
     <Compile Include="Services\IWordService.cs" />
     <Compile Include="Services\WordService.cs" />
+    <Compile Include="Services\CompoundService.cs" />
+    <Compile Include="Services\EquationService.cs" />
+    <Compile Include="Services\RangeService.cs" />
+    <Compile Include="Services\ScreenshotService.cs" />
     <Compile Include="ThisAddIn.cs">
       <SubType>Code</SubType>
     </Compile>

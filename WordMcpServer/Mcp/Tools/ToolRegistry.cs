@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using WordMcpServer.Logging;
@@ -37,13 +38,207 @@ namespace WordMcpServer.Mcp.Tools
             "list_images",
             "list_revisions",
             "get_comment",
+            "get_document_map",
+            "get_paragraphs",
+            "list_equations",
+            "get_equation",
         };
+
+        /// <summary>
+        /// 工具分组表。新增工具必须在此登记，否则启动时抛出异常。
+        /// 分组用于 mcp.config.json 的 EnabledToolGroups 过滤，不改变 tools/call 的可调用性。
+        /// </summary>
+        private static readonly Dictionary<string, string> ToolGroupMap =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "get_active_document_info", "document" },
+                { "list_documents", "document" },
+                { "new_document", "document" },
+                { "open_document", "document" },
+                { "activate_document", "document" },
+                { "close_document", "document" },
+                { "save_document", "document" },
+                { "backup_document", "document" },
+                { "export_to_pdf", "document" },
+                { "get_document_text", "document" },
+                { "get_document_outline", "document" },
+                { "get_document_statistics", "document" },
+                { "update_fields", "document" },
+                { "get_document_properties", "document" },
+                { "set_document_properties", "document" },
+                { "set_track_changes", "document" },
+                { "accept_revisions", "document" },
+                { "reject_revisions", "document" },
+
+                { "add_paragraph", "paragraph" },
+                { "add_heading", "paragraph" },
+                { "set_paragraph_format", "paragraph" },
+                { "set_text_style", "paragraph" },
+                { "insert_page_break", "paragraph" },
+                { "insert_section_break", "paragraph" },
+                { "add_paragraph_runs", "paragraph" },
+                { "set_list_format", "paragraph" },
+                { "set_paragraph_shading", "paragraph" },
+                { "get_paragraph", "paragraph" },
+                { "delete_paragraph", "paragraph" },
+                { "delete_text", "paragraph" },
+                { "insert_text_at_cursor", "paragraph" },
+                { "undo_last", "paragraph" },
+
+                { "insert_table", "table" },
+                { "get_table_data", "table" },
+                { "update_table_data", "table" },
+                { "insert_table_rows", "table" },
+                { "delete_table_row", "table" },
+                { "merge_table_cells", "table" },
+                { "set_table_cell_style", "table" },
+                { "set_table_layout", "table" },
+                { "delete_table", "table" },
+                { "insert_table_columns", "table" },
+                { "delete_table_column", "table" },
+                { "split_table_cell", "table" },
+                { "set_row_height", "table" },
+                { "set_table_style", "table" },
+                { "set_table_borders", "table" },
+                { "set_cell_padding", "table" },
+                { "sort_table", "table" },
+                { "convert_table_to_text", "table" },
+                { "convert_text_to_table", "table" },
+
+                { "find_replace_text", "search" },
+                { "find_text", "search" },
+                { "insert_bookmark", "search" },
+                { "get_bookmark_text", "search" },
+                { "delete_bookmark", "search" },
+                { "insert_hyperlink", "search" },
+                { "list_hyperlinks", "search" },
+                { "update_hyperlink", "search" },
+                { "delete_hyperlinks", "search" },
+
+                { "apply_style", "style" },
+                { "list_styles", "style" },
+                { "create_style", "style" },
+                { "modify_style", "style" },
+                { "delete_style", "style" },
+
+                { "insert_image", "image" },
+                { "list_images", "image" },
+                { "update_image", "image" },
+                { "delete_image", "image" },
+                { "insert_figure", "image" },
+                { "format_range", "formatting" },
+                { "format_code_block", "formatting" },
+                { "replace_range", "paragraph" },
+                { "insert_xml", "paragraph" },
+                { "insert_equation", "formula" },
+                { "list_equations", "formula" },
+                { "get_equation", "formula" },
+                { "convert_equation", "formula" },
+                { "get_document_map", "document" },
+                { "get_paragraphs", "document" },
+                { "apply_batch", "document" },
+
+                { "insert_toc", "page" },
+                { "update_toc", "page" },
+                { "set_header_footer", "page" },
+                { "get_header_footer", "page" },
+                { "add_watermark", "page" },
+                { "remove_watermark", "page" },
+                { "get_page_setup", "page" },
+                { "set_page_setup", "page" },
+                { "set_page_numbers", "page" },
+                { "insert_cover_page", "page" },
+                { "capture_page_image", "page" },
+
+                { "insert_comment", "comment" },
+                { "list_comments", "comment" },
+                { "delete_comment", "comment" },
+                { "get_comment", "comment" },
+                { "reply_comment", "comment" },
+                { "resolve_comment", "comment" },
+
+                { "insert_footnote", "note" },
+                { "insert_endnote", "note" },
+                { "list_notes", "note" },
+                { "get_note", "note" },
+                { "delete_note", "note" },
+                { "set_note_options", "note" },
+
+                { "insert_cross_reference", "academic" },
+                { "insert_caption", "academic" },
+                { "insert_field", "academic" },
+
+                { "get_selection", "selection" },
+                { "replace_selection", "selection" },
+                { "goto_page", "selection" },
+                { "move_paragraph", "selection" },
+                { "copy_range", "selection" },
+
+                { "list_revisions", "review" },
+                { "accept_revision", "review" },
+                { "reject_revision", "review" },
+
+                { "protect_document", "protection" },
+                { "unprotect_document", "protection" },
+                { "mark_as_final", "protection" },
+            };
+
+        /// <summary>
+        /// 默认 core 组：覆盖打开/读取/编辑/图片/表格/查找/题注/撤销等高频场景。
+        /// EnabledToolGroups 包含 core 时这些工具可见。
+        /// </summary>
+        private static readonly HashSet<string> CoreToolNames =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "get_active_document_info",
+                "list_documents",
+                "new_document",
+                "open_document",
+                "save_document",
+                "backup_document",
+                "export_to_pdf",
+                "get_document_text",
+                "get_document_outline",
+                "add_paragraph",
+                "add_heading",
+                "add_paragraph_runs",
+                "set_paragraph_format",
+                "set_text_style",
+                "get_paragraph",
+                "delete_paragraph",
+                "undo_last",
+                "insert_table",
+                "get_table_data",
+                "update_table_data",
+                "delete_table",
+                "find_replace_text",
+                "find_text",
+                "insert_image",
+                "list_images",
+                "update_image",
+                "insert_caption",
+                "insert_cross_reference",
+                "update_fields",
+                "insert_comment",
+                "insert_figure",
+                "format_range",
+                "replace_range",
+                "insert_equation",
+                "list_equations",
+                "capture_page_image",
+                "get_document_map",
+                "get_paragraphs",
+                "apply_batch",
+            };
 
         private readonly Dictionary<string, ITool> _tools;
         private readonly JArray _definitions;
+        private readonly HashSet<string> _enabledGroups;
 
-        public ToolRegistry(IWordService wordService, IMcpLogger logger)
+        public ToolRegistry(IWordService wordService, IMcpLogger logger, IEnumerable<string> enabledGroups = null)
         {
+            _enabledGroups = NormalizeGroups(enabledGroups);
+            var applyBatchTool = new ApplyBatchTool(wordService, logger);
             var tools = new ITool[]
             {
                 // 文档（12）
@@ -170,12 +365,44 @@ namespace WordMcpServer.Mcp.Tools
                 new UnprotectDocumentTool(wordService, logger),
                 new MarkAsFinalTool(wordService, logger),
                 new InsertCoverPageTool(wordService, logger),
+
+                // 复合工具：图文题注 / 范围格式化 / 文档地图 / 批量读取 / 代码块
+                new InsertFigureTool(wordService, logger),
+                new FormatRangeTool(wordService, logger),
+                new GetDocumentMapTool(wordService, logger),
+                new GetParagraphsTool(wordService, logger),
+                new FormatCodeBlockTool(wordService, logger),
+                new ReplaceRangeTool(wordService, logger),
+                new InsertXmlTool(wordService, logger),
+                new InsertEquationTool(wordService, logger),
+                new ListEquationsTool(wordService, logger),
+                new GetEquationTool(wordService, logger),
+                new ConvertEquationTool(wordService, logger),
+                new CapturePageImageTool(wordService, logger),
+                applyBatchTool,
             };
 
+            var missingGroups = tools
+                .Where(t => !ToolGroupMap.ContainsKey(t.Name))
+                .Select(t => t.Name)
+                .ToList();
+            if (missingGroups.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "以下工具未在 ToolGroupMap 中登记分组：" + string.Join(", ", missingGroups));
+            }
+
             _tools = tools.ToDictionary(t => t.Name, t => t);
+            applyBatchTool.Registry = this;
             _definitions = new JArray();
             foreach (var tool in tools)
             {
+                var group = ToolGroupMap[tool.Name];
+                if (!IsToolVisible(tool.Name, group))
+                {
+                    continue;
+                }
+
                 var definition = new JObject
                 {
                     ["name"] = tool.Name,
@@ -193,8 +420,17 @@ namespace WordMcpServer.Mcp.Tools
             }
         }
 
-        /// <summary>工具总数。</summary>
+        /// <summary>已注册工具总数（不受分组过滤影响）。</summary>
         public int Count => _tools.Count;
+
+        /// <summary>tools/list 实际暴露的工具数（受 EnabledToolGroups 过滤）。</summary>
+        public int VisibleCount => _definitions.Count;
+
+        /// <summary>当前生效的分组（all / core / 具体分组名）。</summary>
+        public IEnumerable<string> EnabledGroups => _enabledGroups;
+
+        /// <summary>指定工具是否为只读（用于批量回滚判断）。</summary>
+        public bool IsReadOnly(string name) => ReadOnlyTools.Contains(name);
 
         /// <summary>按名称查找工具；未找到返回 null。</summary>
         public ITool Find(string name)
@@ -215,6 +451,41 @@ namespace WordMcpServer.Mcp.Tools
             foreach (var definition in _definitions)
             {
                 result.Add(definition.DeepClone());
+            }
+
+            return result;
+        }
+
+        private bool IsToolVisible(string name, string group)
+        {
+            return _enabledGroups.Contains("all")
+                || _enabledGroups.Contains(group)
+                || (_enabledGroups.Contains("core") && CoreToolNames.Contains(name));
+        }
+
+        /// <summary>
+        /// 归一化分组配置：空值回退到 all（兼容旧配置）；包含 all 时忽略其他分组；
+        /// 分组名大小写不敏感。
+        /// </summary>
+        private static HashSet<string> NormalizeGroups(IEnumerable<string> groups)
+        {
+            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (groups != null)
+            {
+                foreach (var raw in groups)
+                {
+                    var value = raw == null ? null : raw.Trim();
+                    if (!string.IsNullOrEmpty(value))
+                    {
+                        result.Add(value);
+                    }
+                }
+            }
+
+            if (result.Count == 0 || result.Contains("all"))
+            {
+                result.Clear();
+                result.Add("all");
             }
 
             return result;

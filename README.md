@@ -1,16 +1,22 @@
 # WordMcpServer — Word MCP 服务器（VSTO 插件）
 
 一个 Word VSTO 插件。插件随 Word 启动时自动在 `127.0.0.1:5101` 运行本地 HTTP 服务器，
-通过 MCP（Model Context Protocol）的 Streamable HTTP 传输暴露 105 个操作 Word 的工具。
+通过 MCP（Model Context Protocol）的 Streamable HTTP 传输暴露 118 个操作 Word 的工具。
+默认 `tools/list` 只暴露约 39 个高频 core 工具以控制上下文占用，可通过
+`mcp.config.json` 的 `EnabledToolGroups` 切换为全部或按分组启用。
 AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控当前打开的文档，
 所有修改立即在 Word 界面中可见。
 
 > 本项目与 `PptMcpServer`（PowerPoint 版，端口 5100）架构一致、端口错开，可同时运行。
-> 开发经验见 `DEVELOPMENT_GUIDE.md`。
+> 开发经验见 `DEVELOPMENT_GUIDE.md`；工具核验与上下文评估见 `TOOLING_REVIEW.md`；
+> WPS 插件生态调研见 `WPS_ECOSYSTEM_RESEARCH.md`。
 
-## 功能一览（105 个工具）
+## 功能一览（118 个工具）
 
-### 文档（18）
+> `tools/list` 默认只返回 core 组；`tools/call` 仍可调用任意已注册工具。
+> 分组配置见[工具分组与上下文控制](#工具分组与上下文控制)。
+
+### 文档（21）
 
 | 工具 | 说明 |
 | --- | --- |
@@ -25,21 +31,28 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `export_to_pdf` | 导出 PDF（整篇 / 选区 / 当前页 / 页范围，可加书签与 PDF/A） |
 | `get_document_text` | 读取全文纯文本（可限制最大字符数） |
 | `get_document_outline` | 读取标题大纲（段落索引、级别、文本、样式） |
+| `get_document_map` | 结构地图：每段样式/摘要/表格/列表/图片/OLE/公式/域标志，可分页 |
+| `get_paragraphs` | 批量读取段落详情（一次最多 200 段） |
+| `apply_batch` | 批量执行已注册工具：共享撤销组、失败回滚、`dry_run` 预检 |
 | `get_document_statistics` | 页数 / 字数 / 字符数 / 段落数 / 行数 |
 | `update_fields` | 更新正文域、页眉页脚域与目录 |
 | `get_document_properties` / `set_document_properties` | 读取 / 设置文档属性（标题、作者、主题、关键词、备注、自定义属性） |
 | `set_track_changes` | 开启 / 关闭修订跟踪 |
 | `accept_revisions` / `reject_revisions` | 接受 / 拒绝所有修订 |
 
-### 段落与文本（16）
+### 段落与文本（20）
 
 | 工具 | 说明 |
 | --- | --- |
-| `add_paragraph` | 追加段落（或插入到指定段落前），可套用样式 |
+| `add_paragraph` | 追加段落（或插入到指定段落前），可套用样式；`text=""` 创建空段落 |
 | `add_heading` | 添加 Heading 1-9 标题（级别与界面语言无关） |
 | `add_paragraph_runs` | 富文本段落：同一段落内多段不同格式（字体/颜色/粗斜体/高亮） |
 | `set_paragraph_format` | 对齐 / 缩进 / 段前段后 / 行距 / 分页控制 / 大纲级别 |
 | `set_text_style` | 字体 / 字号 / 粗斜体 / 下划线 / 颜色 / 突出显示 / 上下标 |
+| `format_range` | 段落/字符区间格式化：单段偏移、多段范围或一次提交多个区间 |
+| `replace_range` | 按字符区间替换文本（保留原格式；支持 ranges 批量、bookmark 定位） |
+| `insert_xml` | 插入 Word 2003 WordML（Range.InsertXML；公式请用 insert_equation） |
+| `format_code_block` | 代码块格式化：等宽字体、底纹、边框、keep_together 与基础 token 着色 |
 | `get_paragraph` | 读取单段完整信息（含字体、缩进、行距、列表等格式回读） |
 | `delete_paragraph` / `delete_text` | 删除段落 / 按文本删除（可指定第 N 处） |
 | `set_list_format` | 项目符号 / 编号 / 多级列表（可指定段落区间与级别） |
@@ -77,11 +90,12 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `update_hyperlink` | 修改链接显示文本 / 地址 / 锚点 / 悬停提示 |
 | `delete_hyperlinks` | 按索引删除或删除全部超链接 |
 
-### 插入、批注、水印与页面设置（13）
+### 插入、批注、水印与页面设置（14）
 
 | 工具 | 说明 |
 | --- | --- |
 | `insert_image` | 插入内嵌或浮动图片（宽高、等比缩放、对齐、环绕方式、alt 文本） |
+| `insert_figure` | 图片单独成段并自动加题注（宽高/对齐/alt/题注标签/样式/上下位置） |
 | `insert_toc` / `update_toc` | 插入 / 更新自动目录 |
 | `set_header_footer` / `get_header_footer` | 设置 / 读取页眉页脚（首页/奇偶页、可附加页码域） |
 | `insert_comment` / `list_comments` / `delete_comment` | 插入 / 列出 / 删除批注 |
@@ -89,7 +103,7 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `add_watermark` / `remove_watermark` | 添加 / 删除文字水印（斜向或水平） |
 | `get_page_setup` / `set_page_setup` | 读取 / 设置页面设置（纸张、方向、页边距、分栏） |
 
-### 论文增强（8）
+### 论文增强（12）
 
 | 工具 | 说明 |
 | --- | --- |
@@ -99,6 +113,9 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `insert_cross_reference` | 交叉引用：标题 / 书签 / 脚注 / 尾注 / 题注（可点击） |
 | `insert_caption` | 图/表自动编号题注（SEQ 域，支持中英文标签） |
 | `insert_field` | 通用域：PAGEREF / SEQ / NOTEREF / DATE / FILENAME 等 |
+| `insert_equation` | 插入 Word 原生公式（线性文本 + OMaths.Add + BuildUp） |
+| `list_equations` / `get_equation` | 列出 / 读取公式（类型、对齐、OMML） |
+| `convert_equation` | 公式转 linear / literal / math / normal 文本 |
 
 ### 样式管理（3）
 
@@ -126,12 +143,13 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `update_image` | 更新图片宽高、缩放、裁剪、alt 与标题（内嵌按索引，浮动按名称） |
 | `delete_image` | 删除指定内嵌或浮动图片 |
 
-### 页码与封面（2）
+### 页码与封面（3）
 
 | 工具 | 说明 |
 | --- | --- |
 | `set_page_numbers` | 设置页码样式、起始编号与是否在节处重新编号 |
 | `insert_cover_page` | 在文档开头插入封面（标题/副标题/作者/单位/日期，可自动分页） |
+| `capture_page_image` | 把指定页内容导出为 PNG/JPEG/EMF，用于版式自检 |
 
 ### 修订与批注增强（6）
 
@@ -161,6 +179,37 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `unprotect_document` | 取消文档保护（可提供密码） |
 | `mark_as_final` | 标记 / 取消最终状态（未保存文档需先保存） |
 
+## 工具分组与上下文控制
+
+所有工具始终注册在服务端，`tools/list` 只返回当前启用分组的定义；`tools/call`
+仍可调用任意已注册工具（便于高级客户端在知道工具名时直接调用）。
+
+默认新生成的 `mcp.config.json`：
+
+```json
+{
+  "Host": "127.0.0.1",
+  "Port": 5101,
+  "LogDirectory": null,
+  "EnabledToolGroups": ["core"]
+}
+```
+
+可选值：
+
+- `all`：返回全部 118 个工具（兼容旧配置；旧配置没有该字段时也按 `all` 处理）
+- `core`：高频核心集（约 39 个工具，实测 `tools/list` 约 8.6k tokens）
+- 具体分组：`document` / `paragraph` / `table` / `search` / `style` / `image` /
+  `page` / `comment` / `note` / `academic` / `formula` / `selection` / `review` /
+  `protection` / `formatting`
+- 组合示例：`["core", "table", "image"]`
+
+全量 `tools/list` 实测约 20.1k tokens（118 个工具），core 约 8.6k tokens。
+修改分组后需重启 Word 或重连 MCP 客户端（客户端会缓存 `tools/list`）。
+
+> 索引提示：段落索引会随插入/删除漂移。批量操作时建议从后往前处理，或先调用
+> `get_document_map` 获取最新索引；不要跨多个写操作复用旧段落索引。
+
 ## 目录结构
 
 ```
@@ -182,10 +231,10 @@ WordMcpServer/
 │   ├── Threading/               # Word 主线程封送器（核心！见下文）
 │   ├── Protocol/                # MCP JSON-RPC 处理（initialize/tools/list/tools/call）
 │   ├── Server/                  # Kestrel 自托管 + /mcp 中间件（含 SSE）
-│   └── Tools/                   # 105 个工具：Schema 声明 + 参数校验 + 执行
-└── Services/                    # Word 对象模型服务层（IWordService / WordService）
+│   └── Tools/                   # 118 个工具：Schema 声明 + 参数校验 + 执行
+└── Services/                    # Word 对象模型服务层（IWordService / WordService / CompoundService）
 tests/
-└── run_tests.ps1                # 端到端回归测试（285 项断言）
+└── run_tests.ps1                # 端到端回归测试（334 项断言）
 tools/
 └── nuget.exe                    # packages.config 还原工具
 ```
@@ -228,7 +277,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 # 构建 + 注册 + 启动 Word + 等待 MCP 就绪
 powershell -ExecutionPolicy Bypass -File build.ps1 -StopWord -Register -StartWord
 
-# 开发闭环：构建 → 注册 → 启动 → 跑完整回归测试（285 项）
+# 开发闭环：构建 → 注册 → 启动 → 跑完整回归测试（334 项）
 powershell -ExecutionPolicy Bypass -File build.ps1 -StopWord -Register -StartWord -Test
 
 # Release 构建（先清理）
@@ -243,7 +292,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Configuration Release -Clean
 | `-Register` | 注册/启用插件并清除 Word 禁用记录 |
 | `-StopWord` | 构建前强制结束 WINWORD.EXE（**未保存文档会丢失**） |
 | `-StartWord` | 构建后启动 Word 并等待 `/health` 就绪 |
-| `-Test` | 启动后运行 `tests\run_tests.ps1`（285 项断言） |
+| `-Test` | 启动后运行 `tests\run_tests.ps1`（334 项断言） |
 
 ### 注册插件（命令行构建后）
 
@@ -358,7 +407,7 @@ powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1
 图片（内嵌/浮动/更新/删除）、目录、页眉页脚（含首页）、批注（含回复/解决）、脚注/尾注、
 题注与交叉引用、水印、修订（含单条接受/拒绝）、样式管理、文档属性、域更新、页面设置、
 分页分节、选区读取/替换/跳页、段落移动与区间复制、页码、文档保护/最终状态、封面、
-保存/备份/导出 PDF（含页范围）/打开/关闭，以及错误路径（共 285 项断言）。
+保存/备份/导出 PDF（含页范围）/打开/关闭，以及错误路径（共 334 项断言）。
 
 ## 架构与线程模型（必读）
 

@@ -249,7 +249,7 @@ namespace WordMcpServer.Mcp.Tools
 
         public override string Name => "get_document_outline";
 
-        public override string Description => "读取当前文档的标题大纲：返回每个标题的段落索引、级别（1-9）、文本与样式。适合快速了解长文档结构。";
+        public override string Description => "读取当前文档的标题大纲：返回每个标题的段落索引、级别（1-9）、文本、样式与来源。若没有标题样式/大纲级别，会自动降级识别“正文样式+手工编号”的章节（source=manual），并返回 fallback_used/hint。";
 
         public override JObject InputSchema => Schema(new JObject
         {

@@ -12,6 +12,7 @@ namespace WordMcpServer.Services
     {
         [JsonProperty("name")] public string Name { get; set; }
         [JsonProperty("path")] public string Path { get; set; }
+        [JsonProperty("directory")] public string Directory { get; set; }
         [JsonProperty("full_name")] public string FullName { get; set; }
         [JsonProperty("saved")] public bool Saved { get; set; }
         [JsonProperty("read_only")] public bool ReadOnly { get; set; }
@@ -29,6 +30,8 @@ namespace WordMcpServer.Services
         [JsonProperty("index")] public int Index { get; set; }
         [JsonProperty("name")] public string Name { get; set; }
         [JsonProperty("path")] public string Path { get; set; }
+        [JsonProperty("directory")] public string Directory { get; set; }
+        [JsonProperty("full_name")] public string FullName { get; set; }
         [JsonProperty("saved")] public bool Saved { get; set; }
         [JsonProperty("read_only")] public bool ReadOnly { get; set; }
         [JsonProperty("active")] public bool Active { get; set; }
@@ -50,6 +53,9 @@ namespace WordMcpServer.Services
         [JsonProperty("level")] public int Level { get; set; }
         [JsonProperty("text")] public string Text { get; set; }
         [JsonProperty("style")] public string Style { get; set; }
+
+        /// <summary>outline / manual（manual 表示由正文样式+手工编号推断）。</summary>
+        [JsonProperty("source")] public string Source { get; set; }
     }
 
     /// <summary>文档大纲。</summary>
@@ -58,6 +64,11 @@ namespace WordMcpServer.Services
         [JsonProperty("heading_count")] public int HeadingCount { get; set; }
         [JsonProperty("items")] public List<OutlineItem> Items { get; set; } = new List<OutlineItem>();
         [JsonProperty("truncated")] public bool Truncated { get; set; }
+
+        /// <summary>是否使用了“正文样式+手工编号”的降级识别。</summary>
+        [JsonProperty("fallback_used")] public bool FallbackUsed { get; set; }
+
+        [JsonProperty("hint")] public string Hint { get; set; }
     }
 
     /// <summary>文档统计。</summary>
@@ -575,9 +586,26 @@ namespace WordMcpServer.Services
         [JsonProperty("underline")] public bool? Underline { get; set; }
         [JsonProperty("font_color")] public string FontColor { get; set; }
         [JsonProperty("highlight")] public string Highlight { get; set; }
+        [JsonProperty("font_mixed")] public bool FontMixed { get; set; }
         [JsonProperty("list_type")] public string ListType { get; set; }
         [JsonProperty("list_level")] public int? ListLevel { get; set; }
+        [JsonProperty("has_equation")] public bool HasEquation { get; set; }
+        [JsonProperty("math_justification")] public string MathJustification { get; set; }
+        [JsonProperty("bookmarks")] public List<string> Bookmarks { get; set; } = new List<string>();
+        [JsonProperty("runs")] public List<ParagraphRun> Runs { get; set; }
         [JsonProperty("paragraph_count")] public int ParagraphCount { get; set; }
+    }
+
+    /// <summary>段落内的一个 run 的格式摘要（来自 WordOpenXML）。</summary>
+    public sealed class ParagraphRun
+    {
+        [JsonProperty("text")] public string Text { get; set; }
+        [JsonProperty("font_name")] public string FontName { get; set; }
+        [JsonProperty("font_size")] public double? FontSize { get; set; }
+        [JsonProperty("bold")] public bool? Bold { get; set; }
+        [JsonProperty("italic")] public bool? Italic { get; set; }
+        [JsonProperty("underline")] public bool? Underline { get; set; }
+        [JsonProperty("color")] public string Color { get; set; }
     }
 
     /// <summary>删除类操作结果。</summary>
@@ -1090,7 +1118,7 @@ namespace WordMcpServer.Services
     /// 调用方（Kestrel 线程池线程）可以安全地直接调用。
     /// 失败时抛出 McpToolException（业务错误码见 McpErrorCodes）。
     /// </summary>
-    public interface IWordService
+    public partial interface IWordService
     {
         // ---- 文档 ----
         DocumentInfo GetActiveDocumentInfo();
@@ -1154,6 +1182,7 @@ namespace WordMcpServer.Services
 
         // ---- 段落回读与编辑（P0） ----
         ParagraphDetail GetParagraph(int paragraphIndex);
+        ParagraphDetail GetParagraphEx(int? paragraphIndex, string bookmark, bool includeRuns);
         DeleteResult DeleteParagraph(int paragraphIndex);
         DeleteResult DeleteText(string text, int? occurrence, bool matchCase, bool matchWholeWord);
         ParagraphInfo AddParagraphRuns(AddParagraphRunsRequest request);
