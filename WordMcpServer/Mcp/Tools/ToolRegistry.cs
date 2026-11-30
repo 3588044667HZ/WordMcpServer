@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -42,6 +42,11 @@ namespace WordMcpServer.Mcp.Tools
             "get_paragraphs",
             "list_equations",
             "get_equation",
+            "get_page_layout",
+            "detect_blanks",
+            "find_highlighted_text",
+            "get_active_context",
+            "preview_edits",
         };
 
         /// <summary>
@@ -107,6 +112,7 @@ namespace WordMcpServer.Mcp.Tools
 
                 { "find_replace_text", "search" },
                 { "find_text", "search" },
+                { "find_highlighted_text", "search" },
                 { "insert_bookmark", "search" },
                 { "get_bookmark_text", "search" },
                 { "delete_bookmark", "search" },
@@ -126,10 +132,13 @@ namespace WordMcpServer.Mcp.Tools
                 { "update_image", "image" },
                 { "delete_image", "image" },
                 { "insert_figure", "image" },
+                { "batch_resize_images", "image" },
                 { "format_range", "formatting" },
                 { "format_code_block", "formatting" },
+                { "preview_edits", "formatting" },
                 { "replace_range", "paragraph" },
                 { "insert_xml", "paragraph" },
+                { "anchor_paragraph", "paragraph" },
                 { "insert_equation", "formula" },
                 { "list_equations", "formula" },
                 { "get_equation", "formula" },
@@ -144,6 +153,9 @@ namespace WordMcpServer.Mcp.Tools
                 { "get_header_footer", "page" },
                 { "add_watermark", "page" },
                 { "remove_watermark", "page" },
+                { "get_page_layout", "page" },
+                { "detect_blanks", "page" },
+                { "compact_layout", "page" },
                 { "get_page_setup", "page" },
                 { "set_page_setup", "page" },
                 { "set_page_numbers", "page" },
@@ -169,9 +181,12 @@ namespace WordMcpServer.Mcp.Tools
                 { "insert_field", "academic" },
 
                 { "get_selection", "selection" },
+                { "get_active_context", "selection" },
+                { "select_range", "selection" },
                 { "replace_selection", "selection" },
                 { "goto_page", "selection" },
                 { "move_paragraph", "selection" },
+                { "move_range", "selection" },
                 { "copy_range", "selection" },
 
                 { "list_revisions", "review" },
@@ -226,8 +241,20 @@ namespace WordMcpServer.Mcp.Tools
                 "insert_equation",
                 "list_equations",
                 "capture_page_image",
+                "get_page_setup",
+                "set_page_setup",
                 "get_document_map",
                 "get_paragraphs",
+                "get_page_layout",
+                "detect_blanks",
+                "compact_layout",
+                "move_range",
+                "batch_resize_images",
+                "anchor_paragraph",
+                "find_highlighted_text",
+                "get_active_context",
+                "select_range",
+                "preview_edits",
                 "apply_batch",
             };
 
@@ -379,6 +406,16 @@ namespace WordMcpServer.Mcp.Tools
                 new GetEquationTool(wordService, logger),
                 new ConvertEquationTool(wordService, logger),
                 new CapturePageImageTool(wordService, logger),
+                new GetPageLayoutTool(wordService, logger),
+                new DetectBlanksTool(wordService, logger),
+                new CompactLayoutTool(wordService, logger),
+                new MoveRangeTool(wordService, logger),
+                new BatchResizeImagesTool(wordService, logger),
+                new AnchorParagraphTool(wordService, logger),
+                new FindHighlightedTextTool(wordService, logger),
+                new GetActiveContextTool(wordService, logger),
+                new SelectRangeTool(wordService, logger),
+                new PreviewEditsTool(wordService, logger),
                 applyBatchTool,
             };
 

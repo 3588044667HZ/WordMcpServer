@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="18.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -223,6 +223,8 @@
     <Compile Include="Mcp\Tools\ToolArgumentValidator.cs" />
     <Compile Include="Mcp\Tools\ToolRegistry.cs" />
     <Compile Include="Mcp\Tools\CompoundTools.cs" />
+    <Compile Include="Mcp\Tools\LayoutTools.cs" />
+    <Compile Include="Mcp\Tools\InteractionTools.cs" />
     <Compile Include="Mcp\Tools\EquationTools.cs" />
     <Compile Include="Mcp\Tools\RangeTools.cs" />
     <Compile Include="Mcp\Tools\ScreenshotTools.cs" />
@@ -239,6 +241,8 @@
     <Compile Include="Services\IWordService.cs" />
     <Compile Include="Services\WordService.cs" />
     <Compile Include="Services\CompoundService.cs" />
+    <Compile Include="Services\LayoutService.cs" />
+    <Compile Include="Services\InteractionService.cs" />
     <Compile Include="Services\EquationService.cs" />
     <Compile Include="Services\RangeService.cs" />
     <Compile Include="Services\ScreenshotService.cs" />

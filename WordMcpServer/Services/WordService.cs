@@ -4969,6 +4969,9 @@ namespace WordMcpServer.Services
                 ScopeText = SafeRead(() => TrimParagraphText(comment.Scope.Text)),
                 Done = SafeRead(() => comment.Done),
                 ReplyCount = SafeRead(() => comment.Replies.Count),
+                ScopeStart = SafeRead(() => comment.Scope.Start),
+                ScopeEnd = SafeRead(() => comment.Scope.End),
+                ParagraphIndex = GetParagraphIndexAt(doc, SafeRead(() => comment.Scope.Start)),
             };
         }
 
@@ -5490,6 +5493,8 @@ namespace WordMcpServer.Services
                     var italic = properties == null ? null : properties.Element(w + "i");
                     var underline = properties == null ? null : properties.Element(w + "u");
                     var color = properties == null ? null : properties.Element(w + "color");
+                    var highlight = properties == null ? null : properties.Element(w + "highlight");
+                    var shading = properties == null ? null : properties.Element(w + "shd");
 
                     var item = new ParagraphRun
                     {
@@ -5521,6 +5526,16 @@ namespace WordMcpServer.Services
                     item.Color = string.Equals(colorValue, "auto", StringComparison.OrdinalIgnoreCase)
                         ? null
                         : colorValue;
+                    var highlightValue = highlight?.Attribute(w + "val")?.Value;
+                    item.Highlight = string.IsNullOrWhiteSpace(highlightValue) ||
+                        string.Equals(highlightValue, "none", StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : highlightValue.ToLowerInvariant();
+                    var shadingValue = shading?.Attribute(w + "fill")?.Value;
+                    item.Shading = string.IsNullOrWhiteSpace(shadingValue) ||
+                        string.Equals(shadingValue, "auto", StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : "#" + shadingValue.ToUpperInvariant();
                     result.Add(item);
                 }
             }

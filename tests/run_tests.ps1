@@ -111,12 +111,12 @@ if (Test-Path $configPath) {
 }
 $expectedFull = (($groups.Count -eq 0) -or ($groups -contains "all"))
 if ($expectedFull) {
-    Assert-True "tools/list 返回 >= 118 个工具（全量模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 111)
+    Assert-True "tools/list 返回 >= 118 个工具（全量模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 128)
 }
 else {
-    Assert-True "tools/list 返回 >= 39 个工具（core/分组模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 35)
+    Assert-True "tools/list 返回 >= 39 个工具（core/分组模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 51)
 }
-foreach ($expected in @("get_active_document_info", "add_paragraph", "add_paragraph_runs", "insert_table", "find_replace_text", "export_to_pdf", "get_paragraph", "insert_image", "insert_caption", "insert_figure", "format_range", "get_document_map", "get_paragraphs", "apply_batch", "undo_last")) {
+foreach ($expected in @("get_active_document_info", "add_paragraph", "add_paragraph_runs", "insert_table", "find_replace_text", "export_to_pdf", "get_paragraph", "insert_image", "insert_caption", "insert_figure", "format_range", "get_document_map", "get_paragraphs", "apply_batch", "undo_last", "get_page_layout", "detect_blanks", "compact_layout", "move_range", "batch_resize_images", "anchor_paragraph", "find_highlighted_text", "get_active_context", "select_range", "preview_edits")) {
     Assert-True "包含工具 $expected" ($toolNames -contains $expected)
 }
 $readOnly = @($tools.result.tools | Where-Object { $_.annotations.readOnlyHint } | ForEach-Object { $_.name })
@@ -313,6 +313,92 @@ $sectionSetup = Invoke-Tool "get_page_setup" @{ section_index = 2 }
 Assert-Success "读取第 2 节页面设置" $sectionSetup
 Assert-True "分节后节数 >= 2" ($sectionSetup.Data.section_count -ge 2)
 
+# 排版布局 / 空白检测 / 稳定锚点 / 移动范围 / 批量缩放
+$layoutPage = Invoke-Tool "get_page_layout" @{ page = 1; include_paragraphs = $true; max_paragraphs = 300; max_text_chars = 40 }
+Assert-Success "get_page_layout(page=1)" $layoutPage
+Assert-True "layout page_count >= 1" ($layoutPage.Data.page_count -ge 1)
+Assert-True "layout page=1 只返回 1 页" (@($layoutPage.Data.pages).Count -eq 1)
+Assert-True "layout paragraphs 非空" (@($layoutPage.Data.paragraphs).Count -ge 1)
+
+$layoutAll = Invoke-Tool "get_page_layout" @{ include_paragraphs = $false; max_paragraphs = 300 }
+Assert-Success "get_page_layout(pages only)" $layoutAll
+Assert-True "layout pages 非空" (@($layoutAll.Data.pages).Count -ge 1)
+
+$blanks = Invoke-Tool "detect_blanks" @{ threshold = 100 }
+Assert-Success "detect_blanks" $blanks
+Assert-True "detect_blanks page_count >= 1" ($blanks.Data.page_count -ge 1)
+Assert-True "detect_blanks 返回空白页数组" ($null -ne $blanks.Data.blank_pages)
+
+$compactPlan = Invoke-Tool "compact_layout" @{ apply = $false; threshold = 100 }
+Assert-Success "compact_layout dry run" $compactPlan
+Assert-True "compact_layout planned_count >= 0" ($compactPlan.Data.planned_count -ge 0)
+
+$layoutAnchor = Invoke-Tool "anchor_paragraph" @{ paragraph_index = 1; name = "layout_anchor" }
+Assert-Success "anchor_paragraph" $layoutAnchor
+Assert-True "anchor bookmark 名称" ($layoutAnchor.Data.bookmark -eq "layout_anchor")
+$anchorRead = Invoke-Tool "get_paragraph" @{ bookmark = "layout_anchor" }
+Assert-Success "get_paragraph(anchor bookmark)" $anchorRead
+Assert-True "anchor 可定位段落" ($anchorRead.Data.paragraph_index -eq 1)
+
+$moveA = Invoke-Tool "add_paragraph" @{ text = "MOVE_RANGE_A" }
+$moveB = Invoke-Tool "add_paragraph" @{ text = "MOVE_RANGE_B" }
+Assert-Success "add_paragraph(move A)" $moveA
+Assert-Success "add_paragraph(move B)" $moveB
+$movedRange = Invoke-Tool "move_range" @{
+    source_start_paragraph = $moveA.Data.paragraph_index
+    target_paragraph = $moveB.Data.paragraph_index
+    position = "after"
+}
+Assert-Success "move_range" $movedRange
+Assert-True "move_range moved=true" ($movedRange.Data.moved -eq $true)
+$moveText = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
+Assert-True "move_range 改变顺序" ($moveText.Data.text.IndexOf("MOVE_RANGE_B") -lt $moveText.Data.text.IndexOf("MOVE_RANGE_A"))
+
+$resizeDry = Invoke-Tool "batch_resize_images" @{ indexes = @(1); width = 100; dry_run = $true }
+Assert-Success "batch_resize_images dry run" $resizeDry
+Assert-True "batch_resize_images 匹配图片" ($resizeDry.Data.matched -ge 1)
+Assert-True "batch_resize_images dry_run=true" ($resizeDry.Data.dry_run -eq $true)
+# 交互工具：高亮查找 / 当前上下文 / 选区 / 修改预览
+$hlText = "HIGHLIGHT_YELLOW_TARGET"
+$hlPara = Invoke-Tool "add_paragraph" @{ text = $hlText }
+Assert-Success "add_paragraph(highlight target)" $hlPara
+$hlFmt = Invoke-Tool "format_range" @{
+    paragraph_index = $hlPara.Data.paragraph_index
+    start = 0
+    end = $hlText.Length
+    highlight = "yellow"
+}
+Assert-Success "format_range(highlight yellow)" $hlFmt
+$hlFind = Invoke-Tool "find_highlighted_text" @{ color = "yellow"; kind = "highlight"; context_chars = 10 }
+Assert-Success "find_highlighted_text" $hlFind
+Assert-True "find_highlighted_text match_count >= 1" ($hlFind.Data.match_count -ge 1)
+$hlMatch = @($hlFind.Data.matches | Where-Object { $_.paragraph_index -eq $hlPara.Data.paragraph_index }) | Select-Object -First 1
+Assert-True "find_highlighted_text 命中目标段落" ($null -ne $hlMatch)
+Assert-True "find_highlighted_text 文本正确" ($hlMatch.text -eq $hlText)
+Assert-True "find_highlighted_text start=0" ($hlMatch.start -eq 0)
+
+$hlRuns = Invoke-Tool "get_paragraph" @{ paragraph_index = $hlPara.Data.paragraph_index; include_runs = $true }
+Assert-Success "get_paragraph(highlight runs)" $hlRuns
+$hlRun = @($hlRuns.Data.runs | Where-Object { $_.highlight -eq "yellow" }) | Select-Object -First 1
+Assert-True "ParagraphRun.highlight=yellow" ($null -ne $hlRun)
+
+$hlSelect = Invoke-Tool "select_range" @{ paragraph_index = $hlPara.Data.paragraph_index; start = 0; end = $hlText.Length; scroll = $false }
+Assert-Success "select_range" $hlSelect
+Assert-True "select_range 选中目标文字" ($hlSelect.Data.text -eq $hlText)
+
+$hlCtx = Invoke-Tool "get_active_context" @{ before = 1; after = 1; include_runs = $true; include_highlights = $true }
+Assert-Success "get_active_context" $hlCtx
+Assert-True "get_active_context 当前段落正确" ($hlCtx.Data.paragraph_index -eq $hlPara.Data.paragraph_index)
+Assert-True "get_active_context 包含高亮" (@($hlCtx.Data.highlights).Count -ge 1)
+
+$hlPreview = Invoke-Tool "preview_edits" @{ edits = @(
+    @{ paragraph_index = $hlPara.Data.paragraph_index; start = 0; end = $hlText.Length; text = "REWRITTEN_YELLOW_TARGET" }
+) }
+Assert-Success "preview_edits" $hlPreview
+Assert-True "preview_edits before 正确" ($hlPreview.Data.changes[0].before -eq $hlText)
+Assert-True "preview_edits after 正确" ($hlPreview.Data.changes[0].after -eq "REWRITTEN_YELLOW_TARGET")
+$hlTextAfterPreview = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
+Assert-True "preview_edits 未修改文档" ($hlTextAfterPreview.Data.text.Contains($hlText))
 $cursor = Invoke-Tool "insert_text_at_cursor" @{ text = "光标插入内容" }
 Assert-Success "insert_text_at_cursor" $cursor
 

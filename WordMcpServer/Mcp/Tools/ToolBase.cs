@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using WordMcpServer.Logging;
 using WordMcpServer.Services;
 
@@ -94,6 +94,12 @@ namespace WordMcpServer.Mcp.Tools
             ["items"] = new JObject { ["type"] = "string" },
         };
 
+        protected static JObject IntArray(string description) => new JObject
+        {
+            ["type"] = "array",
+            ["description"] = description,
+            ["items"] = new JObject { ["type"] = "integer" },
+        };
         protected static JObject NumArray(string description) => new JObject
         {
             ["type"] = "array",

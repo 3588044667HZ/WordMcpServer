@@ -1,7 +1,7 @@
 ﻿# WordMcpServer 工具能力与上下文评估
 
-> 评估日期：2026-11-18  
-> 范围：`WordMcpServer/` 代码。评审时为 105 个 MCP 工具；实施后为 118 个，最新数据与落地记录见第 11 节。  
+> 评估日期：2026-11-18
+> 范围：`WordMcpServer/` 代码。评审时为 105 个 MCP 工具；实施后为 128 个，最新数据与落地记录见第 11 节。
 > 目的：核验外部 agent 提出的 17 条改进建议，并评估工具数量对模型上下文的影响，给出渐进式披露方案。
 
 ---
@@ -118,7 +118,7 @@
 
 ### 4.2 一个重要的判断
 
-**当前 105 个工具不是“刚好够用”，而是已经接近上下文和选择准确率的临界点。**  
+**当前 105 个工具不是“刚好够用”，而是已经接近上下文和选择准确率的临界点。**
 在新增能力前，应先决定“工具面”策略，而不是继续线性增加工具。
 
 ---
@@ -133,7 +133,7 @@
 name, group, layer(core/advanced), readOnly, schemaVersion
 ```
 
-例如分组：`core`、`tables`、`academic`、`review`、`images`、`page-setup`、`styles`、`advanced`。  
+例如分组：`core`、`tables`、`academic`、`review`、`images`、`page-setup`、`styles`、`advanced`。
 `mcp.config.json` 增加 `enabledGroups`，`tools/list` 只返回启用组。
 
 | 维度 | 评价 |
@@ -324,7 +324,7 @@ format_code_block(start_paragraph, end_paragraph, language, theme?, keep_togethe
 
 ## 10. 最终建议（一句话版）
 
-**先不要新增 15–17 个原子工具；先把 105 个工具分组并默认只暴露 core，再用 5 个左右复合工具补齐“插图+题注、范围格式化、批量事务、文档地图、代码块”能力。**  
+**先不要新增 15–17 个原子工具；先把 105 个工具分组并默认只暴露 core，再用 5 个左右复合工具补齐“插图+题注、范围格式化、批量事务、文档地图、代码块”能力。**
 当工具数超过约 120 或默认 core 仍超预算时，再引入 `tools_search + word_call` 路由器或动态工具列表。
 
 ---
@@ -349,18 +349,20 @@ format_code_block(start_paragraph, end_paragraph, language, theme?, keep_togethe
 | 格式读数 | `get_paragraph` 修正混合格式（null 而非 9999999/""）、增加 `font_mixed` / `has_equation` / `math_justification` / `bookmarks`；`include_runs` 解析 WordOpenXML run 摘要 |
 | 大纲与路径 | `get_document_outline` 支持“正文样式+手工编号”降级识别（source=manual/fallback_used）；`path` 改为完整文件路径，新增 `directory` |
 | 页面自检 | 新增 `capture_page_image`（Range.EnhMetaFileBits → PNG/JPEG/EMF，用于版式自检） |
+| 排版布局 | 新增 `get_page_layout` / `detect_blanks` / `compact_layout` / `move_range` / `batch_resize_images` / `anchor_paragraph`；页面坐标/剩余高度、空白页检测、移动块、批量缩图、稳定锚点 |
+| 交互工具 | 新增 `find_highlighted_text` / `get_active_context` / `select_range` / `preview_edits`；颜色查找、当前上下文、选区滚动、修改预览 |
 
 最新实测（构建后 `bin\Debug`）：
 
 | 指标 | 数值 |
 | --- | ---: |
-| 注册工具总数 | 118 |
-| 全量 `tools/list` | 54,634 字符 / 72,667 字节 / 20,115 tokens |
-| core `tools/list` | 23,022 字符 / 30,958 字节 / 8,647 tokens |
-| core 工具数 | 39 |
+| 注册工具总数 | 128 |
+| 全量 `tools/list` | 62,338 字符 / 83,207 字节 / 23,108 tokens |
+| core `tools/list` | 32,003 字符 / 43,117 字节 / 12,129 tokens |
+| core 工具数 | 51 |
 
 待办：
 
 - WPS 插件生态调研见 `WPS_ECOSYSTEM_RESEARCH.md`（基于 WPS 官方 npm 包与类型声明；官方文档站为 SPA，部分事实待实机复核）。
-- 已在 Word 实机验证：`tests/run_tests.ps1` 在 **full 模式（118 工具）** 和 **core 模式（39 工具，非 core 工具通过 tools/call 调用）** 下均为 **334/334 通过**。
+- 新增排版工具 `get_page_layout` / `detect_blanks` / `compact_layout` / `move_range` / `batch_resize_images` / `anchor_paragraph` 已通过编译与 Word 实例直连服务层验证；新增交互工具 `find_highlighted_text` / `get_active_context` / `select_range` / `preview_edits` 已通过编译与直连服务层验证；E2E 全量回归 **385/385 通过**（full 128 / core 51）。
 - `apply_batch` 的回滚语义已在 E2E 中验证：先成功写入一段、第二个操作失败时，整个自定义撤销记录被回滚。

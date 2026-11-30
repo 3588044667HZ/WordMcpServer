@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Newtonsoft.Json;
 
 namespace WordMcpServer.Services
@@ -240,6 +240,9 @@ namespace WordMcpServer.Services
         [JsonProperty("scope_text")] public string ScopeText { get; set; }
         [JsonProperty("done")] public bool Done { get; set; }
         [JsonProperty("reply_count")] public int ReplyCount { get; set; }
+        [JsonProperty("scope_start")] public int ScopeStart { get; set; }
+        [JsonProperty("scope_end")] public int ScopeEnd { get; set; }
+        [JsonProperty("paragraph_index")] public int ParagraphIndex { get; set; }
     }
 
     /// <summary>页面设置信息。</summary>
@@ -606,6 +609,8 @@ namespace WordMcpServer.Services
         [JsonProperty("italic")] public bool? Italic { get; set; }
         [JsonProperty("underline")] public bool? Underline { get; set; }
         [JsonProperty("color")] public string Color { get; set; }
+        [JsonProperty("highlight")] public string Highlight { get; set; }
+        [JsonProperty("shading")] public string Shading { get; set; }
     }
 
     /// <summary>删除类操作结果。</summary>

@@ -1,8 +1,8 @@
-# WordMcpServer — Word MCP 服务器（VSTO 插件）
+﻿# WordMcpServer — Word MCP 服务器（VSTO 插件）
 
 一个 Word VSTO 插件。插件随 Word 启动时自动在 `127.0.0.1:5101` 运行本地 HTTP 服务器，
-通过 MCP（Model Context Protocol）的 Streamable HTTP 传输暴露 118 个操作 Word 的工具。
-默认 `tools/list` 只暴露约 39 个高频 core 工具以控制上下文占用，可通过
+通过 MCP（Model Context Protocol）的 Streamable HTTP 传输暴露 128 个操作 Word 的工具。
+默认 `tools/list` 只暴露约 51 个高频 core 工具以控制上下文占用，可通过
 `mcp.config.json` 的 `EnabledToolGroups` 切换为全部或按分组启用。
 AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控当前打开的文档，
 所有修改立即在 Word 界面中可见。
@@ -11,7 +11,7 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 > 开发经验见 `DEVELOPMENT_GUIDE.md`；工具核验与上下文评估见 `TOOLING_REVIEW.md`；
 > WPS 插件生态调研见 `WPS_ECOSYSTEM_RESEARCH.md`。
 
-## 功能一览（118 个工具）
+## 功能一览（128 个工具）
 
 > `tools/list` 默认只返回 core 组；`tools/call` 仍可调用任意已注册工具。
 > 分组配置见[工具分组与上下文控制](#工具分组与上下文控制)。
@@ -103,6 +103,22 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `add_watermark` / `remove_watermark` | 添加 / 删除文字水印（斜向或水平） |
 | `get_page_setup` / `set_page_setup` | 读取 / 设置页面设置（纸张、方向、页边距、分栏） |
 
+### 交互与颜色（4）
+| 工具 | 说明 |
+| --- | --- |
+| `find_highlighted_text` | 按 highlight/shading 颜色查找文字，返回段内 start/end，可直接接替换 |
+| `get_active_context` | 读取当前选区、所在段落、相邻段落、附近批注/修订/高亮 |
+| `select_range` | 选中指定段落/字符区间/书签并滚动到 Word 可见位置 |
+| `preview_edits` | 预览批量替换的 before/after、上下文和重叠冲突，不修改文档 |
+### 排版与页面布局（6）
+| 工具 | 说明 |
+| --- | --- |
+| `get_page_layout` | 读取每页/每段的页码、纵坐标、可用高度、剩余高度、空白页/低填充标记 |
+| `detect_blanks` | 检测空白页和底部大段空白，返回缩图/移块/删分页建议 |
+| `compact_layout` | 生成紧凑排版动作；默认 dry-run，apply=true 可删分页符/清段前分页/删空白页空段 |
+| `move_range` | 移动连续段落或书签范围到目标前后/文末，保留图片、OLE/MathType 与格式 |
+| `batch_resize_images` | 按索引/页码/段落批量缩放图片，支持锁定纵横比、按页面可用空间适配 |
+| `anchor_paragraph` | 为段落创建稳定书签锚点，避免段落索引漂移 |
 ### 论文增强（12）
 
 | 工具 | 说明 |
@@ -197,14 +213,14 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 
 可选值：
 
-- `all`：返回全部 118 个工具（兼容旧配置；旧配置没有该字段时也按 `all` 处理）
-- `core`：高频核心集（约 39 个工具，实测 `tools/list` 约 8.6k tokens）
+- `all`：返回全部 128 个工具（兼容旧配置；旧配置没有该字段时也按 `all` 处理）
+- `core`：高频核心集（约 51 个工具，实测 `tools/list` 约 12.1k tokens）
 - 具体分组：`document` / `paragraph` / `table` / `search` / `style` / `image` /
   `page` / `comment` / `note` / `academic` / `formula` / `selection` / `review` /
   `protection` / `formatting`
 - 组合示例：`["core", "table", "image"]`
 
-全量 `tools/list` 实测约 20.1k tokens（118 个工具），core 约 8.6k tokens。
+全量 `tools/list` 实测约 23.1k tokens（128 个工具），core 约 12.1k tokens。
 修改分组后需重启 Word 或重连 MCP 客户端（客户端会缓存 `tools/list`）。
 
 > 索引提示：段落索引会随插入/删除漂移。批量操作时建议从后往前处理，或先调用
@@ -231,10 +247,10 @@ WordMcpServer/
 │   ├── Threading/               # Word 主线程封送器（核心！见下文）
 │   ├── Protocol/                # MCP JSON-RPC 处理（initialize/tools/list/tools/call）
 │   ├── Server/                  # Kestrel 自托管 + /mcp 中间件（含 SSE）
-│   └── Tools/                   # 118 个工具：Schema 声明 + 参数校验 + 执行
+│   └── Tools/                   # 128 个工具：Schema 声明 + 参数校验 + 执行
 └── Services/                    # Word 对象模型服务层（IWordService / WordService / CompoundService）
 tests/
-└── run_tests.ps1                # 端到端回归测试（334 项断言）
+└── run_tests.ps1                # 端到端回归测试（385 项断言）
 tools/
 └── nuget.exe                    # packages.config 还原工具
 ```
@@ -277,7 +293,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 # 构建 + 注册 + 启动 Word + 等待 MCP 就绪
 powershell -ExecutionPolicy Bypass -File build.ps1 -StopWord -Register -StartWord
 
-# 开发闭环：构建 → 注册 → 启动 → 跑完整回归测试（334 项）
+# 开发闭环：构建 → 注册 → 启动 → 跑完整回归测试（385 项）
 powershell -ExecutionPolicy Bypass -File build.ps1 -StopWord -Register -StartWord -Test
 
 # Release 构建（先清理）
@@ -292,7 +308,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Configuration Release -Clean
 | `-Register` | 注册/启用插件并清除 Word 禁用记录 |
 | `-StopWord` | 构建前强制结束 WINWORD.EXE（**未保存文档会丢失**） |
 | `-StartWord` | 构建后启动 Word 并等待 `/health` 就绪 |
-| `-Test` | 启动后运行 `tests\run_tests.ps1`（334 项断言） |
+| `-Test` | 启动后运行 `tests\run_tests.ps1`（385 项断言） |
 
 ### 注册插件（命令行构建后）
 
@@ -407,7 +423,7 @@ powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1
 图片（内嵌/浮动/更新/删除）、目录、页眉页脚（含首页）、批注（含回复/解决）、脚注/尾注、
 题注与交叉引用、水印、修订（含单条接受/拒绝）、样式管理、文档属性、域更新、页面设置、
 分页分节、选区读取/替换/跳页、段落移动与区间复制、页码、文档保护/最终状态、封面、
-保存/备份/导出 PDF（含页范围）/打开/关闭，以及错误路径（共 334 项断言）。
+保存/备份/导出 PDF（含页范围）/打开/关闭，以及错误路径（共 385 项断言）。
 
 ## 架构与线程模型（必读）
 
