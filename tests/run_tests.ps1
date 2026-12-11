@@ -110,38 +110,75 @@ if (Test-Path $configPath) {
     }
 }
 $expectedFull = (($groups.Count -eq 0) -or ($groups -contains "all"))
-if ($expectedFull) {
-    Assert-True "tools/list 返回 >= 118 个工具（全量模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 128)
+$progressive = ($groups -contains "progressive")
+if ($progressive) {
+    Assert-True 'tools/list >= 18 (progressive mode, actual $($toolNames.Count))' ($toolNames.Count -ge 18)
+}
+elseif ($expectedFull) {
+    Assert-True 'tools/list >= 134 (all mode, actual $($toolNames.Count))' ($toolNames.Count -ge 134)
 }
 else {
-    Assert-True "tools/list 返回 >= 39 个工具（core/分组模式，实际 $($toolNames.Count)）" ($toolNames.Count -ge 51)
+    Assert-True 'tools/list >= 54 (core mode, actual $($toolNames.Count))' ($toolNames.Count -ge 54)
 }
-foreach ($expected in @("get_active_document_info", "add_paragraph", "add_paragraph_runs", "insert_table", "find_replace_text", "export_to_pdf", "get_paragraph", "insert_image", "insert_caption", "insert_figure", "format_range", "get_document_map", "get_paragraphs", "apply_batch", "undo_last", "get_page_layout", "detect_blanks", "compact_layout", "move_range", "batch_resize_images", "anchor_paragraph", "find_highlighted_text", "get_active_context", "select_range", "preview_edits")) {
-    Assert-True "包含工具 $expected" ($toolNames -contains $expected)
+$expectedToolNames = if ($progressive) {
+    @(
+        "get_active_document_info", "get_document_text", "get_document_outline",
+        "add_paragraph", "set_paragraph_format", "format_range", "replace_range",
+        "find_text", "find_replace_text", "insert_table", "insert_image",
+        "get_active_context", "preview_edits", "select_range", "undo_last",
+        "tools_search", "tools_describe", "tools_call"
+    )
+}
+else {
+    @(
+        "get_active_document_info", "add_paragraph", "add_paragraph_runs", "insert_table",
+        "find_replace_text", "export_to_pdf", "get_paragraph", "insert_image",
+        "insert_caption", "insert_figure", "format_range", "get_document_map",
+        "get_paragraphs", "apply_batch", "undo_last", "get_page_layout",
+        "detect_blanks", "compact_layout", "move_range", "batch_resize_images",
+        "anchor_paragraph", "find_highlighted_text", "get_active_context", "select_range",
+        "preview_edits", "list_reference_targets", "insert_reference_link", "goto_reference"
+    )
+}
+foreach ($expected in $expectedToolNames) {
+    Assert-True "tool exposed: $expected" ($toolNames -contains $expected)
 }
 $readOnly = @($tools.result.tools | Where-Object { $_.annotations.readOnlyHint } | ForEach-Object { $_.name })
-if ($expectedFull) {
-    Assert-True "只读工具带 readOnlyHint（实际 $($readOnly.Count) 个）" ($readOnly.Count -ge 18)
+if ($progressive) {
+    Assert-True 'readOnly tools in progressive mode >= 6, actual $($readOnly.Count)' ($readOnly.Count -ge 6)
+}
+elseif ($expectedFull) {
+    Assert-True 'readOnly tools in all mode >= 18, actual $($readOnly.Count)' ($readOnly.Count -ge 18)
 }
 else {
-    Assert-True "只读工具带 readOnlyHint（core，实际 $($readOnly.Count) 个）" ($readOnly.Count -ge 8)
+    Assert-True 'readOnly tools in core mode >= 8, actual $($readOnly.Count)' ($readOnly.Count -ge 8)
 }
 
 # ---------------------------------------------------------------------------
-Write-Host "`n[2] 文档与内容" -ForegroundColor Yellow
+Write-Host "`n[2] document basics" -ForegroundColor Yellow
 if (-not (Test-Path $script:WorkDir)) { New-Item -ItemType Directory -Path $script:WorkDir -Force | Out-Null }
 
 $newDoc = Invoke-Tool "new_document" @{}
 Assert-Success "new_document" $newDoc
-Assert-True "新文档段落数 >= 1" ($newDoc.Data.paragraph_count -ge 1)
+Assert-True "new document paragraph_count >= 1" ($newDoc.Data.paragraph_count -ge 1)
 
 $info = Invoke-Tool "get_active_document_info" @{}
 Assert-Success "get_active_document_info" $info
-Assert-True "文档信息包含 section_count" ($info.Data.section_count -ge 1)
+Assert-True "document section_count >= 1" ($info.Data.section_count -ge 1)
 
-$h1 = Invoke-Tool "add_heading" @{ text = "端到端测试文档"; level = 1 }
+$h1 = Invoke-Tool "add_heading" @{ text = "E2E 文档基础操作"; level = 1 }
 Assert-Success "add_heading level=1" $h1
-Assert-True "标题段落样式已套用（$($h1.Data.style)）" (-not [string]::IsNullOrEmpty($h1.Data.style))
+Assert-True "heading style is set" (-not [string]::IsNullOrEmpty($h1.Data.style))
+
+$discoverySearch = Invoke-Tool "tools_search" @{ query = "page_layout"; limit = 5 }
+Assert-Success "tools_search" $discoverySearch
+Assert-True "tools_search finds get_page_layout" (@($discoverySearch.Data.tools | Where-Object { $_.name -eq "get_page_layout" }).Count -ge 1)
+$discoveryDescribe = Invoke-Tool "tools_describe" @{ name = "get_page_layout" }
+Assert-Success "tools_describe" $discoveryDescribe
+Assert-True "tools_describe returns schema" ($null -ne $discoveryDescribe.Data.inputSchema)
+$discoveryCall = Invoke-Tool "tools_call" @{ name = "add_paragraph"; arguments = @{ text = "DISCOVERY_CALL_OK" } }
+Assert-Success "tools_call" $discoveryCall
+Assert-True "tools_call executes hidden tool" ($discoveryCall.Data.paragraph_index -ge 1)
 
 $p1 = Invoke-Tool "add_paragraph" @{ text = "第一段：这是测试内容。" }
 Assert-Success "add_paragraph 追加" $p1
@@ -157,7 +194,7 @@ Assert-True "段落样式已套用" (-not [string]::IsNullOrEmpty($pStyled.Data.
 
 $text = Invoke-Tool "get_document_text" @{ max_chars = 5000 }
 Assert-Success "get_document_text" $text
-Assert-True "文本包含标题" ($text.Data.text -like "*端到端测试文档*")
+Assert-True "text contains heading E2E" ($text.Data.text -like "*E2E*")
 Assert-True "文本包含插入段落" ($text.Data.text -like "*插入的段落*")
 
 $outline = Invoke-Tool "get_document_outline" @{}
@@ -399,6 +436,46 @@ Assert-True "preview_edits before 正确" ($hlPreview.Data.changes[0].before -eq
 Assert-True "preview_edits after 正确" ($hlPreview.Data.changes[0].after -eq "REWRITTEN_YELLOW_TARGET")
 $hlTextAfterPreview = Invoke-Tool "get_document_text" @{ max_chars = 50000 }
 Assert-True "preview_edits 未修改文档" ($hlTextAfterPreview.Data.text.Contains($hlText))
+# 可跳转引用：目标清单 / 内部链接 / REF 域 / 跳转
+$refHeading = Invoke-Tool "add_heading" @{ text = "REFERENCE_HEADING_TARGET"; level = 2 }
+Assert-Success "add_heading(reference target)" $refHeading
+$refHost = Invoke-Tool "add_paragraph" @{ text = "REFERENCE_LINK_HOST" }
+Assert-Success "add_paragraph(reference link host)" $refHost
+$refTargets = Invoke-Tool "list_reference_targets" @{ include_bookmarks = $true; include_headings = $true; include_captions = $true; max_items = 200 }
+Assert-Success "list_reference_targets" $refTargets
+Assert-True "reference targets 包含标题" (@($refTargets.Data.targets | Where-Object { $_.target_type -eq "heading" -and $_.text -like "*REFERENCE_HEADING_TARGET*" }).Count -ge 1)
+Assert-True "reference targets 包含书签" (@($refTargets.Data.targets | Where-Object { $_.target_type -eq "bookmark" }).Count -ge 1)
+
+$refLink = Invoke-Tool "insert_reference_link" @{
+    target_type = "heading"
+    target = "REFERENCE_HEADING_TARGET"
+    display_text = "见引用标题"
+    link_kind = "hyperlink"
+    paragraph_index = $refHost.Data.paragraph_index
+    position = "end"
+}
+Assert-Success "insert_reference_link(hyperlink)" $refLink
+Assert-True "reference link 已插入" ($refLink.Data.inserted -eq $true)
+Assert-True "reference link 自动创建书签" (-not [string]::IsNullOrWhiteSpace($refLink.Data.bookmark))
+$refLinks = Invoke-Tool "list_hyperlinks" @{}
+Assert-Success "list_hyperlinks(reference)" $refLinks
+$refInternal = @($refLinks.Data.hyperlinks | Where-Object { $_.text -eq "见引用标题" -and $_.sub_address -eq $refLink.Data.bookmark })
+Assert-True "内部引用超链接存在" ($refInternal.Count -ge 1)
+
+$refGoto = Invoke-Tool "goto_reference" @{ target_type = "heading"; target = "REFERENCE_HEADING_TARGET"; scroll = $false }
+Assert-Success "goto_reference(heading)" $refGoto
+Assert-True "goto_reference 选中标题" ($refGoto.Data.selection.text -like "*REFERENCE_HEADING_TARGET*")
+
+$refField = Invoke-Tool "insert_reference_link" @{
+    target_type = "paragraph"
+    target_paragraph = $refHost.Data.paragraph_index
+    display_text = "回链"
+    link_kind = "ref"
+    paragraph_index = $refHost.Data.paragraph_index
+    position = "end"
+}
+Assert-Success "insert_reference_link(ref field)" $refField
+Assert-True "REF 引用已插入" ($refField.Data.inserted -eq $true -and $refField.Data.link_kind -eq "ref")
 $cursor = Invoke-Tool "insert_text_at_cursor" @{ text = "光标插入内容" }
 Assert-Success "insert_text_at_cursor" $cursor
 

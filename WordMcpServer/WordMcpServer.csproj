@@ -223,8 +223,10 @@
     <Compile Include="Mcp\Tools\ToolArgumentValidator.cs" />
     <Compile Include="Mcp\Tools\ToolRegistry.cs" />
     <Compile Include="Mcp\Tools\CompoundTools.cs" />
+    <Compile Include="Mcp\Tools\DiscoveryTools.cs" />
     <Compile Include="Mcp\Tools\LayoutTools.cs" />
     <Compile Include="Mcp\Tools\InteractionTools.cs" />
+    <Compile Include="Mcp\Tools\ReferenceTools.cs" />
     <Compile Include="Mcp\Tools\EquationTools.cs" />
     <Compile Include="Mcp\Tools\RangeTools.cs" />
     <Compile Include="Mcp\Tools\ScreenshotTools.cs" />
@@ -243,6 +245,7 @@
     <Compile Include="Services\CompoundService.cs" />
     <Compile Include="Services\LayoutService.cs" />
     <Compile Include="Services\InteractionService.cs" />
+    <Compile Include="Services\ReferenceService.cs" />
     <Compile Include="Services\EquationService.cs" />
     <Compile Include="Services\RangeService.cs" />
     <Compile Include="Services\ScreenshotService.cs" />

@@ -3070,7 +3070,13 @@ namespace WordMcpServer.Services
                         $"跳转到第 {page} 页失败：{ex.Message}");
                 }
 
-                return DescribeSelection(doc);
+                var jumped = DescribeSelection(doc);
+                if (jumped.PageNumber < 1)
+                {
+                    jumped.PageNumber = page;
+                }
+
+                return jumped;
             });
         }
 

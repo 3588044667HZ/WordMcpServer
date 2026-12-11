@@ -54,7 +54,7 @@ namespace WordMcpServer.Mcp
                 if (!File.Exists(configPath))
                 {
                     // 首次运行：生成模板文件，默认只暴露 core 组以控制上下文占用
-                    settings.EnabledToolGroups = new List<string> { "core" };
+                    settings.EnabledToolGroups = new List<string> { "progressive" };
                     File.WriteAllText(configPath, JsonConvert.SerializeObject(settings, Formatting.Indented));
                     logger?.Info($"已生成默认配置文件：{configPath}（tools/list 默认 core 组）");
                     return settings;
@@ -75,7 +75,7 @@ namespace WordMcpServer.Mcp
             // 旧配置没有该字段：按 all 处理；新配置空数组也回退 all，避免 tools/list 为空
             if (settings.EnabledToolGroups == null)
             {
-                settings.EnabledToolGroups = new List<string> { "all" };
+                settings.EnabledToolGroups = new List<string> { "progressive" };
             }
             else
             {
@@ -86,7 +86,7 @@ namespace WordMcpServer.Mcp
                     .ToList();
                 if (settings.EnabledToolGroups.Count == 0)
                 {
-                    settings.EnabledToolGroups.Add("all");
+                    settings.EnabledToolGroups.Add("progressive");
                 }
             }
 

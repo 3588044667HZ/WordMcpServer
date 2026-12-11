@@ -47,6 +47,9 @@ namespace WordMcpServer.Mcp.Tools
             "find_highlighted_text",
             "get_active_context",
             "preview_edits",
+            "list_reference_targets",
+            "tools_search",
+            "tools_describe",
         };
 
         /// <summary>
@@ -113,6 +116,7 @@ namespace WordMcpServer.Mcp.Tools
                 { "find_replace_text", "search" },
                 { "find_text", "search" },
                 { "find_highlighted_text", "search" },
+                { "list_reference_targets", "search" },
                 { "insert_bookmark", "search" },
                 { "get_bookmark_text", "search" },
                 { "delete_bookmark", "search" },
@@ -144,6 +148,9 @@ namespace WordMcpServer.Mcp.Tools
                 { "get_equation", "formula" },
                 { "convert_equation", "formula" },
                 { "get_document_map", "document" },
+                { "tools_search", "discovery" },
+                { "tools_describe", "discovery" },
+                { "tools_call", "discovery" },
                 { "get_paragraphs", "document" },
                 { "apply_batch", "document" },
 
@@ -177,12 +184,14 @@ namespace WordMcpServer.Mcp.Tools
                 { "set_note_options", "note" },
 
                 { "insert_cross_reference", "academic" },
+                { "insert_reference_link", "academic" },
                 { "insert_caption", "academic" },
                 { "insert_field", "academic" },
 
                 { "get_selection", "selection" },
                 { "get_active_context", "selection" },
                 { "select_range", "selection" },
+                { "goto_reference", "selection" },
                 { "replace_selection", "selection" },
                 { "goto_page", "selection" },
                 { "move_paragraph", "selection" },
@@ -255,7 +264,34 @@ namespace WordMcpServer.Mcp.Tools
                 "get_active_context",
                 "select_range",
                 "preview_edits",
+                "list_reference_targets",
+                "insert_reference_link",
+                "goto_reference",
                 "apply_batch",
+            };
+
+        /// <summary>
+        /// 渐进式披露默认集：只暴露高频工作流和 tools_search/describe/call；
+        /// 其余工具通过 tools_call 按需调用。
+        /// </summary>
+        private static readonly HashSet<string> MinimalToolNames =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "get_active_document_info",
+                "get_document_text",
+                "get_document_outline",
+                "add_paragraph",
+                "set_paragraph_format",
+                "format_range",
+                "replace_range",
+                "find_text",
+                "find_replace_text",
+                "insert_table",
+                "insert_image",
+                "get_active_context",
+                "preview_edits",
+                "select_range",
+                "undo_last",
             };
 
         private readonly Dictionary<string, ITool> _tools;
@@ -266,6 +302,9 @@ namespace WordMcpServer.Mcp.Tools
         {
             _enabledGroups = NormalizeGroups(enabledGroups);
             var applyBatchTool = new ApplyBatchTool(wordService, logger);
+            var toolsSearch = new ToolsSearchTool(wordService, logger);
+            var toolsDescribe = new ToolsDescribeTool(wordService, logger);
+            var toolsCall = new ToolsCallTool(wordService, logger);
             var tools = new ITool[]
             {
                 // 文档（12）
@@ -416,6 +455,12 @@ namespace WordMcpServer.Mcp.Tools
                 new GetActiveContextTool(wordService, logger),
                 new SelectRangeTool(wordService, logger),
                 new PreviewEditsTool(wordService, logger),
+                new ListReferenceTargetsTool(wordService, logger),
+                new InsertReferenceLinkTool(wordService, logger),
+                new GotoReferenceTool(wordService, logger),
+                toolsSearch,
+                toolsDescribe,
+                toolsCall,
                 applyBatchTool,
             };
 
@@ -431,6 +476,9 @@ namespace WordMcpServer.Mcp.Tools
 
             _tools = tools.ToDictionary(t => t.Name, t => t);
             applyBatchTool.Registry = this;
+            toolsSearch.Registry = this;
+            toolsDescribe.Registry = this;
+            toolsCall.Registry = this;
             _definitions = new JArray();
             foreach (var tool in tools)
             {
@@ -469,6 +517,16 @@ namespace WordMcpServer.Mcp.Tools
         /// <summary>指定工具是否为只读（用于批量回滚判断）。</summary>
         public bool IsReadOnly(string name) => ReadOnlyTools.Contains(name);
 
+        /// <summary>返回全部已注册工具（用于渐进式发现）。</summary>
+        public IEnumerable<ITool> GetAllTools() => _tools.Values.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>返回工具分组。</summary>
+        public string GetGroup(string name)
+        {
+            string group;
+            return ToolGroupMap.TryGetValue(name, out group) ? group : "other";
+        }
+
         /// <summary>按名称查找工具；未找到返回 null。</summary>
         public ITool Find(string name)
         {
@@ -495,9 +553,18 @@ namespace WordMcpServer.Mcp.Tools
 
         private bool IsToolVisible(string name, string group)
         {
-            return _enabledGroups.Contains("all")
-                || _enabledGroups.Contains(group)
-                || (_enabledGroups.Contains("core") && CoreToolNames.Contains(name));
+            if (_enabledGroups.Contains("all") || _enabledGroups.Contains(group))
+            {
+                return true;
+            }
+
+            if (_enabledGroups.Contains("progressive") &&
+                (MinimalToolNames.Contains(name) || string.Equals(group, "discovery", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            return _enabledGroups.Contains("core") && CoreToolNames.Contains(name);
         }
 
         /// <summary>

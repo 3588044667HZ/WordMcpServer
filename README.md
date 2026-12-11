@@ -1,8 +1,8 @@
 ﻿# WordMcpServer — Word MCP 服务器（VSTO 插件）
 
 一个 Word VSTO 插件。插件随 Word 启动时自动在 `127.0.0.1:5101` 运行本地 HTTP 服务器，
-通过 MCP（Model Context Protocol）的 Streamable HTTP 传输暴露 128 个操作 Word 的工具。
-默认 `tools/list` 只暴露约 51 个高频 core 工具以控制上下文占用，可通过
+通过 MCP（Model Context Protocol）的 Streamable HTTP 传输暴露 134 个操作 Word 的工具。
+默认 `tools/list` 只暴露约 18 个 progressive 高频工具 + `tools_search`/`tools_describe`/`tools_call` 发现层，可通过
 `mcp.config.json` 的 `EnabledToolGroups` 切换为全部或按分组启用。
 AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控当前打开的文档，
 所有修改立即在 Word 界面中可见。
@@ -11,11 +11,17 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 > 开发经验见 `DEVELOPMENT_GUIDE.md`；工具核验与上下文评估见 `TOOLING_REVIEW.md`；
 > WPS 插件生态调研见 `WPS_ECOSYSTEM_RESEARCH.md`。
 
-## 功能一览（128 个工具）
+## 功能一览（134 个工具）
 
-> `tools/list` 默认只返回 core 组；`tools/call` 仍可调用任意已注册工具。
+> `tools/list` 默认只暴露 progressive 组（高频工具 + `tools_search`/`tools_describe`/`tools_call` 发现层）；其余工具按需发现和执行。
 > 分组配置见[工具分组与上下文控制](#工具分组与上下文控制)。
 
+### 渐进式发现（3）
+| 工具 | 说明 |
+| --- | --- |
+| `tools_search` | 按关键词/分组搜索全部工具，默认只返回名称、分组、短描述 |
+| `tools_describe` | 查看单个工具的完整描述和 inputSchema |
+| `tools_call` | 按名称调用任意已注册工具（包括未出现在 tools/list 的工具） |
 ### 文档（21）
 
 | 工具 | 说明 |
@@ -103,6 +109,12 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `add_watermark` / `remove_watermark` | 添加 / 删除文字水印（斜向或水平） |
 | `get_page_setup` / `set_page_setup` | 读取 / 设置页面设置（纸张、方向、页边距、分栏） |
 
+### 引用与跳转（3）
+| 工具 | 说明 |
+| --- | --- |
+| `list_reference_targets` | 列出书签、标题、题注及段落/页码，作为可跳转引用目标 |
+| `insert_reference_link` | 插入内部超链接或 REF \h 可跳转域；标题/段落/题注可自动建书签 |
+| `goto_reference` | 跳转到书签、标题、题注或段落并滚动到可见位置 |
 ### 交互与颜色（4）
 | 工具 | 说明 |
 | --- | --- |
@@ -187,7 +199,6 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
 | `convert_table_to_text` | 表格转文本（可指定分隔符） |
 | `convert_text_to_table` | 文本转表格（按段落范围、列数与分隔符） |
 
-### 文档保护（3）
 
 | 工具 | 说明 |
 | --- | --- |
@@ -207,20 +218,21 @@ AI 客户端（Claude Desktop / opencode 等）可以直接连接，实时操控
   "Host": "127.0.0.1",
   "Port": 5101,
   "LogDirectory": null,
-  "EnabledToolGroups": ["core"]
+  "EnabledToolGroups": ["progressive"]
 }
 ```
 
 可选值：
 
-- `all`：返回全部 128 个工具（兼容旧配置；旧配置没有该字段时也按 `all` 处理）
-- `core`：高频核心集（约 51 个工具，实测 `tools/list` 约 12.1k tokens）
+- `all`：返回全部 134 个工具（显式全量模式）
+- `progressive`（默认）：约 18 个高频工具 + 3 个发现工具，实测约 4.9k tokens
+- `core`：传统高频核心集（约 54 个工具，实测 `tools/list` 约 12.9k tokens）
 - 具体分组：`document` / `paragraph` / `table` / `search` / `style` / `image` /
   `page` / `comment` / `note` / `academic` / `formula` / `selection` / `review` /
   `protection` / `formatting`
-- 组合示例：`["core", "table", "image"]`
+- 组合示例：`["progressive", "table", "image"]` 或 `["core"]`
 
-全量 `tools/list` 实测约 23.1k tokens（128 个工具），core 约 12.1k tokens。
+全量 `tools/list` 实测约 24.3k tokens（134 个工具），core 约 12.9k tokens，progressive 约 4.9k tokens。
 修改分组后需重启 Word 或重连 MCP 客户端（客户端会缓存 `tools/list`）。
 
 > 索引提示：段落索引会随插入/删除漂移。批量操作时建议从后往前处理，或先调用
@@ -247,10 +259,10 @@ WordMcpServer/
 │   ├── Threading/               # Word 主线程封送器（核心！见下文）
 │   ├── Protocol/                # MCP JSON-RPC 处理（initialize/tools/list/tools/call）
 │   ├── Server/                  # Kestrel 自托管 + /mcp 中间件（含 SSE）
-│   └── Tools/                   # 128 个工具：Schema 声明 + 参数校验 + 执行
+│   └── Tools/                   # 134 个工具：Schema 声明 + 参数校验 + 执行
 └── Services/                    # Word 对象模型服务层（IWordService / WordService / CompoundService）
 tests/
-└── run_tests.ps1                # 端到端回归测试（385 项断言）
+└── run_tests.ps1                # 端到端回归测试（398 项断言）
 tools/
 └── nuget.exe                    # packages.config 还原工具
 ```
@@ -293,7 +305,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 # 构建 + 注册 + 启动 Word + 等待 MCP 就绪
 powershell -ExecutionPolicy Bypass -File build.ps1 -StopWord -Register -StartWord
 
-# 开发闭环：构建 → 注册 → 启动 → 跑完整回归测试（385 项）
+# 开发闭环：构建 → 注册 → 启动 → 跑完整回归测试（398 项）
 powershell -ExecutionPolicy Bypass -File build.ps1 -StopWord -Register -StartWord -Test
 
 # Release 构建（先清理）
@@ -308,7 +320,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Configuration Release -Clean
 | `-Register` | 注册/启用插件并清除 Word 禁用记录 |
 | `-StopWord` | 构建前强制结束 WINWORD.EXE（**未保存文档会丢失**） |
 | `-StartWord` | 构建后启动 Word 并等待 `/health` 就绪 |
-| `-Test` | 启动后运行 `tests\run_tests.ps1`（385 项断言） |
+| `-Test` | 启动后运行 `tests\run_tests.ps1`（398 项断言） |
 
 ### 注册插件（命令行构建后）
 
@@ -423,7 +435,7 @@ powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1
 图片（内嵌/浮动/更新/删除）、目录、页眉页脚（含首页）、批注（含回复/解决）、脚注/尾注、
 题注与交叉引用、水印、修订（含单条接受/拒绝）、样式管理、文档属性、域更新、页面设置、
 分页分节、选区读取/替换/跳页、段落移动与区间复制、页码、文档保护/最终状态、封面、
-保存/备份/导出 PDF（含页范围）/打开/关闭，以及错误路径（共 385 项断言）。
+保存/备份/导出 PDF（含页范围）/打开/关闭，以及错误路径（共 398 项断言）。
 
 ## 架构与线程模型（必读）
 

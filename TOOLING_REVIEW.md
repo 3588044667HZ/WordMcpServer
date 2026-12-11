@@ -1,7 +1,7 @@
 ﻿# WordMcpServer 工具能力与上下文评估
 
 > 评估日期：2026-11-18
-> 范围：`WordMcpServer/` 代码。评审时为 105 个 MCP 工具；实施后为 128 个，最新数据与落地记录见第 11 节。
+> 范围：`WordMcpServer/` 代码。评审时为 105 个 MCP 工具；实施后为 134 个，最新数据与落地记录见第 11 节。
 > 目的：核验外部 agent 提出的 17 条改进建议，并评估工具数量对模型上下文的影响，给出渐进式披露方案。
 
 ---
@@ -10,7 +10,7 @@
 
 1. 外部建议的方向总体合理，但**约一半的“现状”描述不准确**：部分能力已经存在，只是没有按建议的形态提供（例如 `update_image` 已有缩放/裁剪/alt，`set_paragraph_shading` 已存在，`insert_caption` 已使用 SEQ 域，`find_replace_text` 已有 scope/occurrence）。
 2. 当前 105 个工具的 `tools/list` 定义实测为 **44,426 字符 / 59,129 UTF-8 字节 / 约 16,300 tokens**（`cl100k_base`），平均约 155 tokens/工具。工具定义通常每轮请求都会进入上下文，这是持续性开销。
-3. 如果按外部建议直接新增 15–17 个工具，预计增加到 **19–24k tokens**，对 64k 窗口占 30% 以上，对 128k 窗口接近 20%。因此**不建议继续按“一个操作一个工具”扩张**。
+3. 如果按外部建议直接新增 15–17 个工具，预计增加到 **19–24k tokens**，对 64k 窗口占 30% 以上，对 131k 窗口接近 20%。因此**不建议继续按“一个操作一个工具”扩张**。
 4. 建议优先采用**服务端分组 + 默认 core 工具集**，新增能力优先做成**复合工具**（插图+题注、范围格式化、文档地图、批量事务），而不是新增大量原子工具。工具数继续增长时，再引入 `tools_search + word_call` 路由器或 MCP 动态工具列表。
 
 ---
@@ -351,18 +351,22 @@ format_code_block(start_paragraph, end_paragraph, language, theme?, keep_togethe
 | 页面自检 | 新增 `capture_page_image`（Range.EnhMetaFileBits → PNG/JPEG/EMF，用于版式自检） |
 | 排版布局 | 新增 `get_page_layout` / `detect_blanks` / `compact_layout` / `move_range` / `batch_resize_images` / `anchor_paragraph`；页面坐标/剩余高度、空白页检测、移动块、批量缩图、稳定锚点 |
 | 交互工具 | 新增 `find_highlighted_text` / `get_active_context` / `select_range` / `preview_edits`；颜色查找、当前上下文、选区滚动、修改预览 |
+| 引用跳转 | 新增 `list_reference_targets` / `insert_reference_link` / `goto_reference`；目标清单、内部超链接/REF 域、书签/标题/题注跳转 |
+| 渐进式发现 | 新增 `tools_search` / `tools_describe` / `tools_call`；默认 progressive 只暴露 18 个工具，其余按需发现执行 |
 
 最新实测（构建后 `bin\Debug`）：
 
 | 指标 | 数值 |
 | --- | ---: |
-| 注册工具总数 | 128 |
-| 全量 `tools/list` | 62,338 字符 / 83,207 字节 / 23,108 tokens |
-| core `tools/list` | 32,003 字符 / 43,117 字节 / 12,129 tokens |
-| core 工具数 | 51 |
+| 注册工具总数 | 134 |
+| 全量 `tools/list` | 65,795 字符 / 87,980 字节 / 24,329 tokens |
+| core `tools/list` | 34,204 字符 / 46,140 字节 / 12,911 tokens |
+| core 工具数 | 54 |
+| progressive `tools/list` | 13,166 字符 / 17,618 字节 / 4,855 tokens |
+| progressive 工具数 | 18 |
 
 待办：
 
 - WPS 插件生态调研见 `WPS_ECOSYSTEM_RESEARCH.md`（基于 WPS 官方 npm 包与类型声明；官方文档站为 SPA，部分事实待实机复核）。
-- 新增排版工具 `get_page_layout` / `detect_blanks` / `compact_layout` / `move_range` / `batch_resize_images` / `anchor_paragraph` 已通过编译与 Word 实例直连服务层验证；新增交互工具 `find_highlighted_text` / `get_active_context` / `select_range` / `preview_edits` 已通过编译与直连服务层验证；E2E 全量回归 **385/385 通过**（full 128 / core 51）。
+- 新增排版、交互、引用与渐进式发现工具已通过编译和 Word 实例直连验证；E2E 全量回归 **398/398 通过**（full 134 / core 54 / progressive 18）。
 - `apply_batch` 的回滚语义已在 E2E 中验证：先成功写入一段、第二个操作失败时，整个自定义撤销记录被回滚。
